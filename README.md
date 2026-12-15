@@ -1,0 +1,30 @@
+# fortstd
+
+The base library of the lazy-fortran packages: strings, byte buffers,
+containers, errors, JSON, command lines, MCP framing, C interface helpers and
+a test framework, in standard Fortran with no dependencies. It builds with
+gfortran and LFortran, so the same code runs natively and in WebAssembly.
+
+| Area | Contents |
+|---|---|
+| Strings | `string_t`, `string_list_t`, `builder_t` that grows geometrically, UTF-8 iteration, validation and case folding on byte strings |
+| Bytes | Growable `int8` buffers, readers and writers with explicit endianness for unsigned fields |
+| Containers | Vectors, hash maps from bytes or `int64` to `int64` index, sort by key returning a permutation |
+| Errors | `status_t` with a code and a message, mapped one to one to C status codes and JSON errors |
+| Interfaces | Command-line parsing, JSON reader and writer, MCP over stdio, C string conversion and integer handle tables |
+| Tests | A minimal test framework |
+
+Containers are written as Fortran 2028 templates under `template/` and expanded
+by [fortplate](https://github.com/lazy-fortran/fortplate) into committed
+Fortran 2018 under `src/gen/`. Objects live in plain allocatable arrays, and
+maps store indices into them, so a few instantiations serve every package.
+
+Rules that every module follows: no `class(*)` containers, no parameterized
+derived types, no finalizers (memory goes with allocatable components),
+callbacks are module procedures with a context argument (no internal
+procedures, so no trampolines), and a Fortran 2023 feature enters only after
+gfortran and LFortran both compile a probe of it in CI.
+
+Status: design. [PLAN.md](PLAN.md) gives the delivery order.
+
+fortstd is MIT licensed ([LICENSE](LICENSE)).

@@ -1,0 +1,46 @@
+# fortstd delivery plan
+
+fortstd starts from the general modules of
+[fx](https://github.com/lazy-fortran/fx) (`fx_string`, `fx_json_*`, `fx_cli`,
+`fx_mcp`, `fx_hash`, `fx_dag`, `fx_test`), which move here. fx keeps fo's build
+infrastructure and depends on fortstd. Consumers drop their own copies when
+they next change, without aliases or shims.
+
+## D1: strings, bytes and errors
+
+- [ ] `string_t`, `string_list_t` and `builder_t`.
+- [ ] UTF-8 code-point iteration, validation, case folding.
+- [ ] Byte buffers with little- and big-endian readers and writers for 8, 16,
+      32 and 64 bit unsigned fields held in wider signed integers.
+- [ ] `status_t`.
+
+Acceptance: the time to build a string from pieces grows linearly with its
+length, and UTF-8 decoding accepts exactly the well-formed sequences of
+Unicode table 3-7, checked over all one- to four-byte sequences.
+
+## D2: containers
+
+Depends on fortplate P1.
+
+- [ ] Vector templates instantiated for `int8`, `int32`, `int64`, `real64`.
+- [ ] Hash maps from bytes and from `int64` to `int64`.
+- [ ] Sort by key returning a permutation, stable.
+
+Acceptance: the generated modules compile under gfortran 16 and LFortran, and
+randomized tests agree with a sorted-array reference.
+
+## D3: fx modules moved
+
+- [ ] JSON, command line, MCP framing, hashing, DAG and tests moved from fx.
+- [ ] fx and fo switch to fortstd in the same delivery.
+
+Acceptance: fo's focused tests pass with fx on fortstd, and fx no longer
+contains these modules.
+
+## D4: C interface helpers
+
+- [ ] Conversion between C strings and Fortran strings, integer handle tables
+      that check every handle, last-error message per handle.
+
+Acceptance: a C test program opens, uses and closes handles, and a stale or
+foreign handle returns an error instead of crashing.
