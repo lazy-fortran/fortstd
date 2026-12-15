@@ -25,6 +25,12 @@ callbacks are module procedures with a context argument (no internal
 procedures, so no trampolines), and a Fortran 2023 feature enters only after
 gfortran and LFortran both compile a probe of it in CI.
 
-Status: design. [PLAN.md](PLAN.md) gives the delivery order.
+Status: D1 and D2 (strings, builder, UTF-8 with case folding and search,
+bytes, status, vectors, hash maps, stable sort) are done. The library builds
+with gfortran and LFortran. [PLAN.md](PLAN.md) gives the delivery order.
+
+Regenerate `src/gen` after a template change with
+`fortplate expand src/gen template/*.f90t`. `test_fortstd` fails while
+`src/gen` is out of date.
 
 fortstd is MIT licensed ([LICENSE](LICENSE)).

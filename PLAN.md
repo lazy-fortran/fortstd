@@ -11,12 +11,12 @@ they next change, without aliases or shims.
 
 ## D1: strings, bytes and errors
 
-- [ ] `string_t`, `string_list_t` and `builder_t`.
-- [ ] UTF-8 code-point iteration, validation, case folding, and search with
+- [x] `string_t`, `string_list_t` and `builder_t`.
+- [x] UTF-8 code-point iteration, validation, case folding, and search with
       case folding for fortedit's and fortoffice's find.
-- [ ] Byte buffers with little- and big-endian readers and writers for 8, 16,
+- [x] Byte buffers with little- and big-endian readers and writers for 8, 16,
       32 and 64 bit unsigned fields held in wider signed integers.
-- [ ] `status_t`.
+- [x] `status_t`.
 
 Acceptance: the time to build a string from pieces grows linearly with its
 length, and UTF-8 decoding accepts exactly the well-formed sequences of
@@ -26,12 +26,15 @@ Unicode table 3-7, checked over all one- to four-byte sequences.
 
 Depends on fortplate P1.
 
-- [ ] Vector templates instantiated for `int8`, `int32`, `int64`, `real64`.
-- [ ] Hash maps from bytes and from `int64` to `int64`.
-- [ ] Sort by key returning a permutation, stable.
+- [x] Vector templates instantiated for `int8`, `int32`, `int64`, `real64`.
+- [x] Hash maps from bytes and from `int64` to `int64`.
+- [x] Sort by key returning a permutation, stable.
 
 Acceptance: the generated modules compile under gfortran 16 and LFortran, and
-randomized tests agree with a sorted-array reference.
+randomized tests agree with a sorted-array reference. Open: LFortran resolves a
+type-bound procedure of one instantiation against another module's specific
+of the same name, so `test_fortstd` compiles only under gfortran (reproducer:
+two modules each binding `push => vector_push` with different argument types).
 
 ## D3: fx modules moved
 

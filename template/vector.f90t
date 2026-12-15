@@ -1,0 +1,58 @@
+module fortstd_vector
+    implicit none
+    private
+
+    template vector_tmpl(T)
+        type, deferred :: T
+
+        type, public :: vector_t
+            !! Growable array: `items(1:n)` hold the elements, capacity doubles.
+            type(T), allocatable :: items(:)
+            integer :: n = 0
+        contains
+            procedure :: push => vector_push
+            procedure :: reserve => vector_reserve
+            procedure :: clear => vector_clear
+            procedure :: view => vector_view
+        end type vector_t
+
+    contains
+
+        subroutine vector_push(self, x)
+            class(vector_t), intent(inout) :: self
+            type(T), intent(in) :: x
+            if (.not. allocated(self%items)) then
+                call self%reserve(8)
+            else if (self%n == size(self%items)) then
+                call self%reserve(2 * self%n)
+            end if
+            self%n = self%n + 1
+            self%items(self%n) = x
+        end subroutine vector_push
+
+        subroutine vector_reserve(self, capacity)
+            class(vector_t), intent(inout) :: self
+            integer, intent(in) :: capacity
+            type(T), allocatable :: grown(:)
+            if (allocated(self%items)) then
+                if (size(self%items) >= capacity) return
+            end if
+            allocate (grown(max(capacity, 1)))
+            if (self%n > 0) grown(1:self%n) = self%items(1:self%n)
+            call move_alloc(grown, self%items)
+        end subroutine vector_reserve
+
+        subroutine vector_clear(self)
+            class(vector_t), intent(inout) :: self
+            self%n = 0
+        end subroutine vector_clear
+
+        function vector_view(self) result(a)
+            !! A copy of the elements as an array of exact size.
+            class(vector_t), intent(in) :: self
+            type(T), allocatable :: a(:)
+            allocate (a(self%n))
+            if (self%n > 0) a = self%items(1:self%n)
+        end function vector_view
+    end template
+end module fortstd_vector
