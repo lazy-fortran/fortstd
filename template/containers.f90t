@@ -1,0 +1,23 @@
+module fortstd_containers
+    !! The instantiations every package shares: vectors of the common kinds and
+    !! a stable sort that returns a permutation.
+    use iso_fortran_env, only: int8, int32, int64, real64
+    use fortstd_vector
+    use fortstd_sort
+    implicit none
+    private
+
+    instantiate vector_tmpl(integer(int8)), only: vec_i8_t => vector_t
+    instantiate vector_tmpl(integer(int32)), only: vec_i32_t => vector_t
+    instantiate vector_tmpl(integer(int64)), only: vec_i64_t => vector_t
+    instantiate vector_tmpl(real(real64)), only: vec_r64_t => vector_t
+    instantiate sort_tmpl(integer(int32)), only: sort_index_i32 => sort_index
+    instantiate sort_tmpl(integer(int64)), only: sort_index_i64 => sort_index
+    instantiate sort_tmpl(real(real64)), only: sort_index_r64 => sort_index
+
+    public :: vec_i8_t, vec_i32_t, vec_i64_t, vec_r64_t, sort_index
+
+    interface sort_index
+        module procedure sort_index_i32, sort_index_i64, sort_index_r64
+    end interface sort_index
+end module fortstd_containers

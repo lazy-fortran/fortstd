@@ -1,0 +1,54 @@
+module fortstd_sort
+    implicit none
+    private
+
+    template sort_tmpl(T)
+        type, deferred :: T
+
+        public :: sort_index
+
+    contains
+
+        subroutine sort_index(keys, perm)
+            !! The permutation that sorts `keys` ascending, equal keys in their
+            !! original order (merge sort).
+            type(T), intent(in) :: keys(:)
+            integer, allocatable, intent(out) :: perm(:)
+            integer, allocatable :: tmp(:)
+            integer :: n, width, lo, mid, hi, i, j, k
+            n = size(keys)
+            allocate (perm(n), tmp(n))
+            do k = 1, n
+                perm(k) = k
+            end do
+            width = 1
+            do while (width < n)
+                lo = 1
+                do while (lo <= n)
+                    mid = min(lo + width - 1, n)
+                    hi = min(lo + 2 * width - 1, n)
+                    i = lo
+                    j = mid + 1
+                    do k = lo, hi
+                        if (i > mid) then
+                            tmp(k) = perm(j)
+                            j = j + 1
+                        else if (j > hi) then
+                            tmp(k) = perm(i)
+                            i = i + 1
+                        else if (keys(perm(j)) < keys(perm(i))) then
+                            tmp(k) = perm(j)
+                            j = j + 1
+                        else
+                            tmp(k) = perm(i)
+                            i = i + 1
+                        end if
+                    end do
+                    lo = lo + 2 * width
+                end do
+                perm = tmp
+                width = 2 * width
+            end do
+        end subroutine sort_index
+    end template
+end module fortstd_sort
