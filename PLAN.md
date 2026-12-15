@@ -2,14 +2,18 @@
 
 fortstd starts from the general modules of
 [fx](https://github.com/lazy-fortran/fx) (`fx_string`, `fx_json_*`, `fx_cli`,
-`fx_mcp`, `fx_hash`, `fx_dag`, `fx_test`), which move here. fx keeps fo's build
+`fx_mcp`, `fx_hash`, `fx_dag`, `fx_test`) and of tx's runtime `txrt`
+(string views, the builder, UTF-8, arena with integer ids, symbol interning,
+span-first diagnostics, status codes, described in tx's `doc/TX_RT.md`), taking the
+better of each where both exist. They move here. fx keeps fo's build
 infrastructure and depends on fortstd. Consumers drop their own copies when
 they next change, without aliases or shims.
 
 ## D1: strings, bytes and errors
 
 - [ ] `string_t`, `string_list_t` and `builder_t`.
-- [ ] UTF-8 code-point iteration, validation, case folding.
+- [ ] UTF-8 code-point iteration, validation, case folding, and search with
+      case folding for fortedit's and fortoffice's find.
 - [ ] Byte buffers with little- and big-endian readers and writers for 8, 16,
       32 and 64 bit unsigned fields held in wider signed integers.
 - [ ] `status_t`.
@@ -32,7 +36,8 @@ randomized tests agree with a sorted-array reference.
 ## D3: fx modules moved
 
 - [ ] JSON, command line, MCP framing, hashing, DAG and tests moved from fx.
-- [ ] fx and fo switch to fortstd in the same delivery.
+- [ ] fx and fo switch to fortstd in the same delivery, tx's `txrt` once its
+      parity work allows.
 
 Acceptance: fo's focused tests pass with fx on fortstd, and fx no longer
 contains these modules.
