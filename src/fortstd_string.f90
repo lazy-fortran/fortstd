@@ -29,7 +29,8 @@ module fortstd_string
         procedure :: clear => builder_clear
     end type builder_t
 
-    public :: str, to_lower, starts_with, ends_with, replace_all
+    public :: str, to_lower, to_upper, starts_with, ends_with, replace_all, contains_str, find_str, &
+        strip, repeat_str, split, join
 
 contains
 
@@ -169,5 +170,133 @@ contains
         call b%add(s(k:))
         t = b%str()
     end function replace_all
+
+    function to_upper(s) result(res)
+        character(len=*), intent(in) :: s
+        character(len=:), allocatable :: res
+        integer :: i, c
+        res = s
+        do i = 1, len(s)
+            c = iachar(s(i:i))
+            if (c >= 97 .and. c <= 122) res(i:i) = achar(c - 32)
+        end do
+    end function to_upper
+
+    subroutine split(s, delimiter, parts, n_parts)
+        character(len=*), intent(in) :: s
+        character(len=*), intent(in) :: delimiter
+        character(len=256), intent(out) :: parts(:)
+        integer, intent(out) :: n_parts
+        integer :: dlen, slen, pos, start
+        dlen = len(delimiter)
+        slen = len(s)
+        n_parts = 0
+        if (dlen == 0) then
+            if (n_parts < size(parts)) then
+                n_parts = 1
+                parts(1) = s
+            end if
+            return
+        end if
+        start = 1
+        do
+            if (start > slen) then
+                if (n_parts < size(parts)) then
+                    n_parts = n_parts + 1
+                    parts(n_parts) = ''
+                end if
+                exit
+            end if
+            pos = index(s(start:), delimiter)
+            if (pos == 0) then
+                if (n_parts < size(parts)) then
+                    n_parts = n_parts + 1
+                    parts(n_parts) = s(start:)
+                end if
+                exit
+            end if
+            if (n_parts < size(parts)) then
+                n_parts = n_parts + 1
+                parts(n_parts) = s(start:start + pos - 2)
+            end if
+            start = start + pos - 1 + dlen
+        end do
+    end subroutine split
+
+    function join(parts, n_parts, delimiter) result(res)
+        character(len=256), intent(in) :: parts(:)
+        integer, intent(in) :: n_parts
+        character(len=*), intent(in) :: delimiter
+        character(len=:), allocatable :: res
+        integer :: i
+        res = ''
+        do i = 1, n_parts
+            if (i > 1) res = res // delimiter
+            res = res // trim(parts(i))
+        end do
+    end function join
+
+    logical function contains_str(s, substr)
+        character(len=*), intent(in) :: s
+        character(len=*), intent(in) :: substr
+        contains_str = index(s, substr) > 0
+    end function contains_str
+
+    integer function find_str(s, substr, start)
+        character(len=*), intent(in) :: s
+        character(len=*), intent(in) :: substr
+        integer, intent(in) :: start
+        integer :: pos
+        if (start < 1 .or. start > len(s)) then
+            find_str = 0
+            return
+        end if
+        pos = index(s(start:), substr)
+        if (pos == 0) then
+            find_str = 0
+        else
+            find_str = start + pos - 1
+        end if
+    end function find_str
+
+    function strip(s) result(res)
+        character(len=*), intent(in) :: s
+        character(len=:), allocatable :: res
+        integer :: i, j
+        i = 1
+        j = len(s)
+        do while (i <= j)
+            if (s(i:i) == ' ' .or. s(i:i) == achar(9) .or. &
+                s(i:i) == achar(10) .or. s(i:i) == achar(13)) then
+                i = i + 1
+            else
+                exit
+            end if
+        end do
+        do while (j >= i)
+            if (s(j:j) == ' ' .or. s(j:j) == achar(9) .or. &
+                s(j:j) == achar(10) .or. s(j:j) == achar(13)) then
+                j = j - 1
+            else
+                exit
+            end if
+        end do
+        if (i > j) then
+            res = ''
+        else
+            res = s(i:j)
+        end if
+    end function strip
+
+    function repeat_str(s, n) result(res)
+        character(len=*), intent(in) :: s
+        integer, intent(in) :: n
+        character(len=:), allocatable :: res
+        integer :: i
+        res = ''
+        do i = 1, n
+            res = res // s
+        end do
+    end function repeat_str
 
 end module fortstd_string

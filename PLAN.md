@@ -38,7 +38,10 @@ two modules each binding `push => vector_push` with different argument types).
 
 ## D3: fx modules moved
 
-- [ ] JSON, command line, MCP framing, hashing, DAG and tests moved from fx.
+- [x] JSON, command line, hashing, the string functions and the test framework
+      moved from fx. MCP goes to its own package,
+      [fortmcp](https://github.com/lazy-fortran/fortmcp); the DAG stays in fx
+      as part of fo's build infrastructure (Chris, 2026-12-16).
 - [ ] fx and fo switch to fortstd in the same delivery, tx's `txrt` once its
       parity work allows.
 
