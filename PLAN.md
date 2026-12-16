@@ -51,7 +51,7 @@ contains these modules.
 
 ## D4: C interface helpers
 
-- [ ] Conversion between C strings and Fortran strings, integer handle tables
+- [x] Conversion between C strings and Fortran strings, integer handle tables
       that check every handle, last-error message per handle.
 
 Acceptance: a C test program opens, uses and closes handles, and a stale or
