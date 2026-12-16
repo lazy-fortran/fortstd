@@ -42,8 +42,9 @@ two modules each binding `push => vector_push` with different argument types).
       moved from fx. MCP goes to its own package,
       [fortmcp](https://github.com/lazy-fortran/fortmcp); the DAG stays in fx
       as part of fo's build infrastructure (Chris, 2026-12-16).
-- [ ] fx and fo switch to fortstd in the same delivery, tx's `txrt` once its
-      parity work allows.
+- [x] fx and fo switch to fortstd in the same delivery (fx#110, fo's pin of
+      it), fortoffice through fortmcp.
+- [ ] tx's `txrt` once its parity work allows.
 
 Acceptance: fo's focused tests pass with fx on fortstd, and fx no longer
 contains these modules.
