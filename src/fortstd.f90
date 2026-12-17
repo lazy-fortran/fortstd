@@ -7,6 +7,7 @@ module fortstd
     use fortstd_map
     use fortstd_containers
     use fortstd_capi
+    use fortstd_xml
     implicit none
     public
 end module fortstd
