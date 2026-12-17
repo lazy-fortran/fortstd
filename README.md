@@ -1,7 +1,7 @@
 # fortstd
 
 The base library of the lazy-fortran packages: strings, byte buffers,
-containers, errors, JSON, command lines, hashing, C interface helpers and a
+containers, errors, JSON, XML, command lines, hashing, C interface helpers and a
 test framework, in standard Fortran with no dependencies (two small C files
 give SHA-256 its hardware instructions and files their size and kind). It builds with
 gfortran and LFortran, so the same code runs natively and in WebAssembly.
@@ -13,6 +13,7 @@ gfortran and LFortran, so the same code runs natively and in WebAssembly.
 | Containers | Vectors, hash maps from bytes or `int64` to `int64` index, sort by key returning a permutation |
 | Errors | `status_t` with a code and a message, mapped one to one to C status codes and JSON errors |
 | Interfaces | Command-line parsing, JSON reader and writer, C string conversion and integer handle tables |
+| XML | Documents kept as their bytes with a node tree of byte spans and namespaces, so reading changes nothing and a patch replaces exactly its bytes (Office Open XML, OpenDocument) |
 | Hashing | SHA-256 (with CPU instructions where present), FNV-1a and xxHash64 of strings, bytes, files and streams |
 | Tests | A minimal test framework |
 
