@@ -43,6 +43,7 @@ contains
             text=xml_escape("Spike & Tyke"))])
         call check(out == replace_once(src, "Tom &lt;&amp;&gt; Jerry&#xE9;&#233;", "Spike &amp; Tyke"), &
             "a patch changes only its bytes")
+        call check(xml_content(x, 0) == "", "no element has no content")
         call xml_parse('<a><b></a>', x, st)
         call check(.not. st%ok(), "a mismatched end tag is an error")
     end subroutine check_xml

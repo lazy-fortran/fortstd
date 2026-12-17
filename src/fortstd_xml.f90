@@ -411,11 +411,14 @@ contains
     end function xml_attr
 
     function xml_content(doc, node) result(s)
-        !! Decoded character data of a node and its descendants.
+        !! Decoded character data of a node and its descendants; "" for no
+        !! node (0, as xml_child gives for a missing element).
         type(xml_doc_t), intent(in) :: doc
         integer, intent(in) :: node
         character(len=:), allocatable :: s
         type(builder_t) :: b
+        s = ""
+        if (node <= 0) return
         call gather(node)
         s = b%str()
     contains
