@@ -47,6 +47,19 @@ module fortstd_xml
     public :: xml_parse, xml_name, xml_local, xml_is, xml_attr, xml_has_attr, xml_content
     public :: xml_child, xml_next, xml_serialize, xml_escape, xml_ns_number, xml_decode
 
+    type, public :: xml_writer_t
+        !! XML written element by element: a start tag stays open for
+        !! attributes until content or the end follows, and an element
+        !! without content ends as an empty tag.
+        type(builder_t), private :: b
+        character(len=128), allocatable, private :: open(:)
+        integer, private :: depth = 0
+        logical, private :: tag_open = .false.
+    end type xml_writer_t
+
+    public :: xml_write_declaration, xml_write_start, xml_write_attr, xml_write_text, xml_write_raw, &
+        xml_write_end, xml_write_element, xml_written
+
 contains
 
     subroutine xml_parse(text, doc, st)
@@ -551,12 +564,121 @@ contains
                 else
                     call b%add('"')
                 end if
+                ! references keep what a parser would normalise: line ends, and
+                ! tabs and line feeds in attribute values
+            case (achar(13))
+                call b%add('&#13;')
+            case (achar(9))
+                if (attr) then
+                    call b%add('&#9;')
+                else
+                    call b%add(achar(9))
+                end if
+            case (achar(10))
+                if (attr) then
+                    call b%add('&#10;')
+                else
+                    call b%add(achar(10))
+                end if
             case default
                 call b%add(s(k:k))
             end select
         end do
         t = b%str()
     end function xml_escape
+
+    subroutine xml_write_declaration(w, standalone)
+        !! The XML declaration, UTF-8, with `standalone="yes"` if asked, and
+        !! the line end Office writes after it.
+        type(xml_writer_t), intent(inout) :: w
+        logical, intent(in), optional :: standalone
+        call w%b%add('<?xml version="1.0" encoding="UTF-8"')
+        if (present(standalone)) then
+            if (standalone) call w%b%add(' standalone="yes"')
+        end if
+        call w%b%add('?>' // achar(13) // achar(10))
+    end subroutine xml_write_declaration
+
+    subroutine xml_write_start(w, name)
+        !! A start tag for the qualified name, open for attributes.
+        type(xml_writer_t), intent(inout) :: w
+        character(*), intent(in) :: name
+        character(len=128), allocatable :: grown(:)
+        call close_tag(w)
+        if (.not. allocated(w%open)) allocate (w%open(16))
+        if (w%depth == size(w%open)) then
+            allocate (grown(2 * w%depth))
+            grown(:w%depth) = w%open
+            call move_alloc(grown, w%open)
+        end if
+        w%depth = w%depth + 1
+        w%open(w%depth) = name
+        call w%b%add('<' // name)
+        w%tag_open = .true.
+    end subroutine xml_write_start
+
+    subroutine xml_write_attr(w, name, value)
+        !! An attribute of the start tag just written.
+        type(xml_writer_t), intent(inout) :: w
+        character(*), intent(in) :: name, value
+        if (.not. w%tag_open) error stop "xml_write_attr: no open start tag"
+        call w%b%add(' ' // name // '="' // xml_escape(value, attribute=.true.) // '"')
+    end subroutine xml_write_attr
+
+    subroutine xml_write_text(w, text)
+        !! Character data, escaped.
+        type(xml_writer_t), intent(inout) :: w
+        character(*), intent(in) :: text
+        call close_tag(w)
+        call w%b%add(xml_escape(text))
+    end subroutine xml_write_text
+
+    subroutine xml_write_raw(w, xml)
+        !! Markup kept as it is, such as an element copied from a document
+        !! that was read.
+        type(xml_writer_t), intent(inout) :: w
+        character(*), intent(in) :: xml
+        call close_tag(w)
+        call w%b%add(xml)
+    end subroutine xml_write_raw
+
+    subroutine xml_write_end(w)
+        !! The end of the innermost open element.
+        type(xml_writer_t), intent(inout) :: w
+        if (w%depth == 0) error stop "xml_write_end: no open element"
+        if (w%tag_open) then
+            call w%b%add('/>')
+            w%tag_open = .false.
+        else
+            call w%b%add('</' // trim(w%open(w%depth)) // '>')
+        end if
+        w%depth = w%depth - 1
+    end subroutine xml_write_end
+
+    subroutine xml_write_element(w, name, text)
+        !! A whole element: empty, or with escaped text.
+        type(xml_writer_t), intent(inout) :: w
+        character(*), intent(in) :: name
+        character(*), intent(in), optional :: text
+        call xml_write_start(w, name)
+        if (present(text)) call xml_write_text(w, text)
+        call xml_write_end(w)
+    end subroutine xml_write_element
+
+    function xml_written(w) result(s)
+        !! The XML written so far; every element must be ended.
+        type(xml_writer_t), intent(in) :: w
+        character(len=:), allocatable :: s
+        if (w%depth /= 0) error stop "xml_written: elements left open"
+        s = w%b%str()
+    end function xml_written
+
+    subroutine close_tag(w)
+        type(xml_writer_t), intent(inout) :: w
+        if (.not. w%tag_open) return
+        call w%b%add('>')
+        w%tag_open = .false.
+    end subroutine close_tag
 
     function xml_serialize(doc, patches) result(s)
         !! The original bytes with the patches applied, which must not
