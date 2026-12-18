@@ -6,6 +6,7 @@ program test_xml
     implicit none
     integer :: failures = 0, checked = 0
     call check_xml()
+    call check_writer()
     write (*, '(a, i0, a, i0, a)') "xml: ", checked, " checks, ", failures, " failures"
     if (failures > 0) error stop 1
 
@@ -47,6 +48,37 @@ contains
         call xml_parse('<a><b></a>', x, st)
         call check(.not. st%ok(), "a mismatched end tag is an error")
     end subroutine check_xml
+
+    subroutine check_writer()
+        !! Written XML parses back to the same elements, attributes and text.
+        type(xml_writer_t) :: w
+        type(xml_doc_t) :: x
+        type(status_t) :: st
+        character(len=:), allocatable :: tricky, out
+        integer :: ns, p, e
+        tricky = 'a<b>&"c"' // achar(9) // 'd' // achar(10) // 'e' // achar(13) // 'f'
+        call xml_write_declaration(w, standalone=.true.)
+        call xml_write_start(w, "q:doc")
+        call xml_write_attr(w, "xmlns:q", "urn:w")
+        call xml_write_attr(w, "q:v", tricky)
+        call xml_write_start(w, "q:p")
+        call xml_write_text(w, tricky)
+        call xml_write_end(w)
+        call xml_write_element(w, "q:empty")
+        call xml_write_raw(w, "<q:kept a='1'/>")
+        call xml_write_end(w)
+        out = xml_written(w)
+        call check(index(out, '<q:empty/>') > 0, "an element without content is an empty tag")
+        call xml_parse(out, x, st)
+        call check(st%ok(), "written XML parses")
+        if (.not. st%ok()) return
+        ns = xml_ns_number(x, "urn:w")
+        p = xml_child(x, x%root, ns, "p")
+        e = xml_child(x, x%root, ns, "kept")
+        call check(xml_attr(x, x%root, "q:v") == tricky, "an attribute value comes back unchanged")
+        call check(xml_content(x, p) == tricky, "text comes back unchanged")
+        call check(e > 0 .and. xml_attr(x, e, "a") == "1", "raw markup is kept")
+    end subroutine check_writer
 
     function replace_once(s, what, with) result(t)
         character(*), intent(in) :: s, what, with
