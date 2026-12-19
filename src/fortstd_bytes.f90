@@ -7,7 +7,7 @@ module fortstd_bytes
     private
 
     public :: u8, u16le, u32le, u64le, u16be, u32be
-    public :: put_u16le, put_u32le, bytes_to_str, str_to_bytes, read_file, write_file
+    public :: put_u16le, put_u32le, bytes_to_str, str_to_bytes, read_file, write_file, base64_encode
 
 contains
 
@@ -128,5 +128,30 @@ contains
         close (u)
         if (ios /= 0) st = status_fail(STD_ERR_IO, "cannot write " // path)
     end subroutine write_file
+
+    pure function base64_encode(bytes) result(text)
+        !! Bytes in base64 (RFC 4648) with padding, without line breaks.
+        integer(int8), intent(in) :: bytes(:)
+        character(len=:), allocatable :: text
+        character(len=64), parameter :: ALPHABET = &
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        integer :: n, k, j, w, left
+        n = size(bytes)
+        allocate (character(len=4 * ((n + 2) / 3)) :: text)
+        j = 1
+        do k = 1, n, 3
+            left = min(3, n - k + 1)
+            w = ishft(u8(bytes(k)), 16)
+            if (left > 1) w = ior(w, ishft(u8(bytes(k + 1)), 8))
+            if (left > 2) w = ior(w, u8(bytes(k + 2)))
+            text(j:j) = ALPHABET(iand(ishft(w, -18), 63) + 1:iand(ishft(w, -18), 63) + 1)
+            text(j + 1:j + 1) = ALPHABET(iand(ishft(w, -12), 63) + 1:iand(ishft(w, -12), 63) + 1)
+            text(j + 2:j + 2) = "="
+            text(j + 3:j + 3) = "="
+            if (left > 1) text(j + 2:j + 2) = ALPHABET(iand(ishft(w, -6), 63) + 1:iand(ishft(w, -6), 63) + 1)
+            if (left > 2) text(j + 3:j + 3) = ALPHABET(iand(w, 63) + 1:iand(w, 63) + 1)
+            j = j + 4
+        end do
+    end function base64_encode
 
 end module fortstd_bytes
