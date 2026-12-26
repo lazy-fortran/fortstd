@@ -76,7 +76,7 @@ contains
         end do
         do k = 1, DRAWS
             x = draw()
-            call one_integer(shifta(x, int(iand(draw(), 63_int64))))
+            call one_integer(x/shiftl(1_int64, int(iand(draw(), 63_int64))))
         end do
         call test_assert_equal_str(suite, '-2147483648', str(-huge(1_int32) - 1), &
             'smallest 32-bit integer')

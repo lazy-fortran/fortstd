@@ -201,7 +201,7 @@ contains
         integer :: h, odd
         logical :: down, up
         odd = int(iand(m, 1_int64))
-        k = shifta(e*1262611 - merge(524031, 0, narrow), 22)
+        k = shift_down(e*1262611 - merge(524031, 0, narrow), 22)
         h = e + power_bits(-k) + 1
         below = scaled(-k, shiftl(4*m - merge(1, 2, narrow), h)) + odd
         middle = scaled(-k, shiftl(4*m, h))
@@ -326,7 +326,7 @@ contains
             done = .true.
         else if (places <= 16) then
             ! from the binary exponent, right or one too small
-            point = shifta((e + 63 - leadz(m))*315653, 20) + 1
+            point = shift_down((e + 63 - int(leadz(m)))*315653, 20) + 1
             call decimal_integer(m, e, places + 1 - point, d, done)
             if (done) then
                 if (d >= TEN(places + 1)) then
@@ -831,8 +831,14 @@ contains
     !> The binary exponent of 10**power: floor(power log2(10)).
     pure integer function power_bits(power)
         integer, intent(in) :: power
-        power_bits = shifta(power*1741647, 19)
+        power_bits = shift_down(power*1741647, 19)
     end function power_bits
+
+    !> i 2**(-places), rounded down: shifta, which nvfortran does not have.
+    pure integer function shift_down(i, places)
+        integer, intent(in) :: i, places
+        shift_down = merge(not(shiftr(not(i), places)), shiftr(i, places), i < 0)
+    end function shift_down
 
     !> The 128 bits of a b, both without sign.
     pure subroutine multiply(a, b, high, low)

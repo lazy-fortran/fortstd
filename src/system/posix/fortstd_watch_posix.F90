@@ -375,6 +375,7 @@ contains
         character(len=:), allocatable :: name
         integer(c_int32_t) :: record(4)
         integer, allocatable :: entries(:)
+        type(watched_t) :: entry
         integer :: at, k, length
         at = 0
         do while (at + HEAD <= n)
@@ -396,7 +397,9 @@ contains
                     if (iand(record(2), IN_IGNORED) /= 0) then
                         call leave(queue, entries(k))
                     else
-                        call one(queue%watched(entries(k)), record(2))
+                        ! A copy, since the report may leave the entry.
+                        entry = queue%watched(entries(k))
+                        call one(entry, record(2))
                     end if
                 end do
             end if
@@ -446,7 +449,7 @@ contains
         end subroutine entries_of
 
         subroutine one(entry, mask)
-            type(watched_t), intent(in), value :: entry
+            type(watched_t), intent(in) :: entry
             integer(c_int32_t), intent(in) :: mask
             character(len=:), allocatable :: whole
             integer :: i, kind
