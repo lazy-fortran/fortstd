@@ -77,8 +77,8 @@ Logos enforces `access` and `limits` always. The other systems enforce what they
 | stop all descendants | with a control group or a process namespace, otherwise as macOS | process group, descendants that leave it are missed | yes, job object | no | yes |
 | wait for all sources at one place | `epoll` | `kqueue` | completion port | events | queue |
 | watch folders | `inotify` | file events | change notice | no | yes |
-| confine files | Landlock: opening, changing, executing. Metadata stay readable | to be examined, otherwise a virtual machine | to be examined | always | always |
-| block the network | network namespace or system call filter | to be examined | to be examined | no | always |
+| confine files | Landlock: opening, changing, executing. Metadata stay readable | `sandbox-exec`, which Apple marks as deprecated, otherwise a virtual machine | to be examined | always | always |
+| block the network | network namespace or system call filter | `sandbox-exec` | to be examined | no | always |
 | limit memory and cores | control groups, if the user may use them | partly | job object | no | always |
 | limit time | yes | yes | yes | no | always |
 | branch a running program | no | no | no | no | from step K6 |
@@ -96,6 +96,7 @@ macOS is a full host for development and daily use, on Apple's processors only. 
 - **Records and constants** of the C library differ from Linux. Each system has its own file with them. A small C program in the tests
   compares sizes, positions and values with the headers of the system. Later the [C mode of ffc](https://github.com/lazy-fortran/logos/blob/main/design/C.md) does this.
 
+For daily agents `sandbox-exec` suffices at first. [hackl](https://github.com/computor-org/hackl) uses it to block writing, reading of chosen folders and the network.
 Untrusted programs run on macOS in a virtual machine with the hypervisor of the system, later with Logos as its kernel.
 
 ## Implementation
