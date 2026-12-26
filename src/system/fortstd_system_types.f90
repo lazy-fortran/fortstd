@@ -12,7 +12,8 @@ module fortstd_system_types
     integer, parameter, public :: MUST_EXIST = 0, CREATE_IF_MISSING = 1, CREATE_OR_EMPTY = 2, &
         MUST_CREATE = 3
 
-    integer, parameter, public :: CAN_USE_FILES = 1, CAN_LINK = 2, CAN_SET_PERMISSIONS = 3
+    integer, parameter, public :: CAN_USE_FILES = 1, CAN_LINK = 2, CAN_SET_PERMISSIONS = 3, &
+        CAN_START_PROGRAMS = 4
 
     integer(int64), parameter, public :: NO_HANDLE = -1
 

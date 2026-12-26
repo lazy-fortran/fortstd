@@ -1,0 +1,549 @@
+program test_program
+    !! Programs, pipes and waiting. This program starts itself as the other
+    !! program, so that the tests need no tool of the system.
+    use iso_c_binding, only: c_null_char
+    use iso_fortran_env, only: int64, error_unit, output_unit
+    use fortstd_status
+    use fortstd_string, only: string_list_t
+    use fortstd_system
+    use fortstd_program
+    use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
+        test_assert, test_assert_equal_str, test_assert_equal_int
+    implicit none
+
+    integer(int64), parameter :: SECOND = 1000000000_int64, MIB = 1048576_int64
+    character(*), parameter :: UMLAUT = char(195) // char(164)
+    type(test_suite_t) :: suite
+    type(status_t) :: st
+    type(string_list_t) :: arguments
+    character(len=:), allocatable :: self, base, role
+    integer :: length
+
+    call get_command_argument(0, length=length)
+    allocate (character(len=length) :: self)
+    call get_command_argument(0, self)
+    call program_arguments(arguments)
+    call get_argument(1, role)
+    ! no STOP, since Flang reports that on the error output
+    if (role == 'as') then
+        call act()
+    else
+        call test()
+    end if
+
+contains
+
+    subroutine test()
+        call test_suite_init(suite, 'fortstd_program')
+        if (.not. system_can(CAN_START_PROGRAMS)) then
+            call test_unsupported()
+        else
+            call folder_create_temporary('fortstd ' // UMLAUT // ' ', base, st)
+            call test_assert(suite, st%ok(), 'temporary folder', message(st))
+            call test_text()
+            call test_exit_codes()
+            call test_arguments()
+            call test_environment()
+            call test_folder()
+            call test_files()
+            call test_large()
+            call test_unread_input()
+            call test_limit()
+            call test_descendants()
+            call test_dialogue()
+            call test_several()
+            call test_wake()
+            call test_errors()
+            call folder_remove_tree(base, st)
+            call test_assert(suite, st%ok(), 'nobody uses the folder any more', message(st))
+        end if
+        call test_suite_summary(suite)
+        call test_suite_exit(suite)
+    end subroutine test
+
+    ! the other program
+
+    subroutine act()
+        character(len=:), allocatable :: what, text, how
+        character(len=1000) :: line
+        type(program_t) :: child
+        type(job_t) :: job
+        integer :: k, n, ios
+        real(kind(1d0)) :: x
+        real, allocatable :: filled(:)
+        call get_argument(2, what)
+        select case (what)
+        case ('echo')
+            do
+                read (*, '(a)', iostat=ios) line
+                if (ios /= 0) exit
+                write (*, '(a)') 'got ' // trim(line)
+                flush (output_unit)
+            end do
+            write (error_unit, '(a)') 'done'
+        case ('exit')
+            call get_argument(3, text)
+            read (text, *) k
+            select case (k)
+            case (3); stop 3
+            case (200); error stop 200
+            end select
+        case ('arguments')
+            do k = 3, arguments%n
+                call get_argument(k, text)
+                write (*, '(3a)') '[', text, ']'
+            end do
+        case ('variable')
+            call get_argument(3, text)
+            call get_environment_variable(text, length=n, status=ios)
+            line = ''
+            if (n > 0) call get_environment_variable(text, line)
+            write (*, '(i0,1x,a)') ios, trim(line)
+        case ('here')
+            open (newunit=n, file='made here', status='new')
+            write (n, '(a)') 'x'
+            close (n)
+        case ('much')
+            ! more than any pipe holds, on both streams
+            do k = 1, 40000
+                write (*, '(a,i0.8)') 'output of a long program, line ', k
+                write (error_unit, '(a,i0.8)') 'error, line ', k
+            end do
+        case ('sleep')
+            call get_argument(3, text)
+            read (text, *) k
+            call time_sleep(k * SECOND / 1000)
+        case ('busy')
+            allocate (filled(int(80 * MIB / 4)))
+            filled = 1.0
+            x = 0
+            do while (time_steady() >= 0)
+                do k = 1, size(filled), 7
+                    x = x + sin(real(k, kind(x))) * filled(k)
+                end do
+                call cpu_time(filled(1))
+                if (filled(1) > 0.3) exit
+            end do
+            write (*, *) x
+        case ('parent')
+            ! starts a program that would run for long, then ends or stays
+            job%program = self
+            call job%arguments%push('as')
+            call job%arguments%push('ticker')
+            call get_argument(3, text)
+            call job%arguments%push(text)
+            call get_argument(4, how)
+            ! as a shell starts it, or as this interface does
+            job%terminal = how == 'ends'
+            job%leave_descendants = .true.
+            call program_start(child, job, st)
+            if (.not. st%ok()) error stop 'cannot start'
+            do while (.not. file_exists(text))
+                call time_sleep(SECOND / 100)
+            end do
+            write (*, '(a)') 'ready'
+            flush (output_unit)
+            if (how == 'stays') call time_sleep(60 * SECOND)
+        case ('ticker')
+            call get_argument(3, text)
+            do k = 1, 6000
+                write (line, '(i0)') k
+                call file_write_all(text, trim(line), st)
+                call time_sleep(SECOND / 100)
+            end do
+        end select
+    end subroutine act
+
+    ! helpers
+
+    subroutine get_argument(k, text)
+        integer, intent(in) :: k
+        character(len=:), allocatable, intent(out) :: text
+        text = ''
+        if (k <= arguments%n) text = arguments%items(k)%s
+    end subroutine get_argument
+
+    function message(status) result(text)
+        type(status_t), intent(in) :: status
+        character(len=:), allocatable :: text
+        text = ''
+        if (allocated(status%message)) text = status%message
+    end function message
+
+    function self_as(what, a, b) result(job)
+        character(*), intent(in) :: what
+        character(*), intent(in), optional :: a, b
+        type(job_t) :: job
+        job%program = self
+        call job%arguments%push('as')
+        call job%arguments%push(what)
+        if (present(a)) call job%arguments%push(a)
+        if (present(b)) call job%arguments%push(b)
+    end function self_as
+
+    function plain(text) result(lines)
+        !! Without the CR that Windows adds.
+        character(*), intent(in) :: text
+        character(len=:), allocatable :: lines
+        integer :: k, n
+        lines = text
+        n = 0
+        do k = 1, len(text)
+            if (text(k:k) == achar(13)) cycle
+            n = n + 1
+            lines(n:n) = text(k:k)
+        end do
+        lines = lines(1:n)
+    end function plain
+
+    ! tests
+
+    subroutine test_unsupported()
+        type(program_t) :: run
+        type(queue_t) :: queue
+        call program_start(run, self_as('exit', '0'), st)
+        call test_assert_equal_int(suite, STD_ERR_UNSUPPORTED, st%code, 'start is refused')
+        call queue_open(queue, st)
+        call test_assert_equal_int(suite, STD_ERR_UNSUPPORTED, st%code, 'a queue is refused')
+        call program_close(run, st)
+        call queue_close(queue, st)
+        call test_assert(suite, st%ok(), 'close nothing', message(st))
+    end subroutine test_unsupported
+
+    subroutine test_text()
+        type(program_result_t) :: result
+        character(len=:), allocatable :: output, error
+        character, parameter :: LF = new_line('a')
+        call program_run(self_as('echo'), result, st, 'one' // LF // 'two' // LF, output, error)
+        call test_assert(suite, st%ok(), 'run a program', message(st))
+        call test_assert_equal_str(suite, 'got one' // LF // 'got two' // LF, plain(output), 'its output')
+        call test_assert_equal_str(suite, 'done' // LF, plain(error), 'its error output')
+        call test_assert(suite, result%exit_code == 0 .and. .not. result%stopped, 'ended by itself')
+    end subroutine test_text
+
+    subroutine test_exit_codes()
+        type(program_result_t) :: result
+        character(len=:), allocatable :: error, output
+        call program_run(self_as('exit', '3'), result, st, error=error)
+        call test_assert(suite, st%ok() .and. result%exit_code == 3, 'exit code 3', message(st))
+        call program_run(self_as('exit', '200'), result, st, error=error)
+        call test_assert(suite, st%ok() .and. result%exit_code == 200, 'exit code 200', message(st))
+        call test_assert(suite, .not. result%stopped, 'a large exit code is no signal')
+        call program_run(self_as('busy'), result, st, output=output)
+        call test_assert(suite, result%cpu_time > SECOND / 5 .and. result%cpu_time < 20 * SECOND, 'cpu time')
+        call test_assert(suite, result%peak_memory > 80 * MIB .and. result%peak_memory < 400 * MIB, 'memory')
+    end subroutine test_exit_codes
+
+    subroutine test_arguments()
+        character(len=20) :: given(9)
+        integer :: lengths(9), k
+        type(job_t) :: job
+        type(program_result_t) :: result
+        character(len=:), allocatable :: output, expected
+        given = [character(len=20) :: '', 'a b', 'ends blank ', 'q"uo"te', 'back\', 'b\"', 'c d\\', '%PATH% $HOME *', UMLAUT]
+        lengths = [0, 3, 11, 7, 5, 3, 5, 14, 2]
+        job = self_as('arguments')
+        expected = ''
+        do k = 1, size(given)
+            call job%arguments%push(given(k)(1:lengths(k)))
+            expected = expected // '[' // given(k)(1:lengths(k)) // ']' // new_line('a')
+        end do
+        call program_run(job, result, st, output=output)
+        call test_assert_equal_str(suite, expected, plain(output), 'arguments arrive unchanged')
+    end subroutine test_arguments
+
+    subroutine test_environment()
+        type(job_t) :: job
+        type(program_result_t) :: result
+        character(len=:), allocatable :: output
+        type(string_list_t) :: list
+        integer :: before
+        call environment_copy(list)
+        before = list%n
+        call test_assert(suite, before > 0, 'copy of the environment')
+        call environment_set(list, 'FORTSTD_TEST', 'a')
+        call environment_set(list, 'FORTSTD_TEST', 'x = y')
+        call test_assert_equal_int(suite, before + 1, list%n, 'a variable is replaced')
+        job = self_as('variable', 'FORTSTD_TEST')
+        call program_run(job, result, st, output=output)
+        call test_assert_equal_str(suite, '1', output(1:min(1, len(output))), 'the variable is not in our own environment')
+        job%environment = list
+        call program_run(job, result, st, output=output)
+        call test_assert_equal_str(suite, '0 x = y' // new_line('a'), plain(output), 'environment of the job', message(st))
+        call environment_set(job%environment, 'PATH')
+        job%arguments%items(3)%s = 'PATH'
+        call program_run(job, result, st, output=output)
+        call test_assert_equal_str(suite, '1', output(1:min(1, len(output))), 'only what the job gives')
+    end subroutine test_environment
+
+    subroutine test_folder()
+        type(job_t) :: job
+        type(program_result_t) :: result
+        job = self_as('here')
+        call folder_open(job%folder, base, st)
+        call program_run(job, result, st)
+        call test_assert(suite, st%ok() .and. file_exists(base // '/made here'), 'working folder', message(st))
+        call folder_close(job%folder, st)
+    end subroutine test_folder
+
+    subroutine test_files()
+        type(job_t) :: job
+        type(program_result_t) :: result
+        character(len=:), allocatable :: text
+        character, parameter :: LF = new_line('a')
+        integer :: k
+        call file_write_all(base // '/in', 'abc' // LF, st)
+        job = self_as('echo')
+        job%input%kind = STREAM_FILE
+        job%output = stream_t(STREAM_FILE, append=.true.)
+        job%error%kind = STREAM_OUTPUT
+        call file_open(job%input%file, base // '/in', OPEN_READ, st)
+        call file_open(job%output%file, base // '/log', OPEN_WRITE, st, CREATE_OR_EMPTY)
+        do k = 1, 2
+            call program_run(job, result, st)
+            call test_assert(suite, st%ok(), 'streams from files', message(st))
+        end do
+        call file_close(job%input%file, st)
+        call file_close(job%output%file, st)
+        call file_read_all(base // '/log', text, st)
+        call test_assert_equal_str(suite, repeat('got abc' // LF // 'done' // LF, 2), plain(text), &
+            'both outputs at the end of one file')
+        job = self_as('echo')
+        call program_run(job, result, st, output=text)
+        call test_assert_equal_str(suite, '', text, 'no input is an empty one')
+    end subroutine test_files
+
+    subroutine test_large()
+        type(program_result_t) :: result
+        character(len=:), allocatable :: output, error
+        call program_run(self_as('much'), result, st, output=output, error=error)
+        output = plain(output)
+        error = plain(error)
+        call test_assert(suite, len(output) == 40000 * 40 .and. len(error) == 40000 * 21, 'nothing is lost')
+        call test_assert_equal_str(suite, '00040000' // new_line('a'), output(max(1, len(output) - 8):), 'in order')
+        call program_run(self_as('echo'), result, st, repeat('abcdefg' // new_line('a'), 100000), output)
+        call test_assert_equal_int(suite, 100000 * 12, len(plain(output)), 'much input against much output')
+    end subroutine test_large
+
+    subroutine test_unread_input()
+        type(program_result_t) :: result
+        call program_run(self_as('exit', '3'), result, st, repeat('x', 1000000))
+        call test_assert(suite, st%ok() .and. result%exit_code == 3, 'a program need not read its input', message(st))
+    end subroutine test_unread_input
+
+    subroutine test_limit()
+        type(program_result_t) :: result
+        integer(int64) :: before, passed
+        before = time_steady()
+        call program_run(self_as('sleep', '60000'), result, st, limit=SECOND / 5)
+        passed = time_steady() - before
+        call test_assert(suite, st%ok() .and. result%timed_out .and. result%stopped, 'limit of time', message(st))
+        call test_assert(suite, passed >= SECOND / 5 .and. passed < 20 * SECOND, 'stopped at the limit')
+        call program_run(self_as('sleep', '100'), result, st, limit=30 * SECOND)
+        call test_assert(suite, .not. (result%timed_out .or. result%stopped), 'faster than the limit')
+    end subroutine test_limit
+
+    logical function ticks(name)
+        !! Whether the ticker still writes.
+        character(*), intent(in) :: name
+        character(len=:), allocatable :: before, after
+        call file_read_all(name, before, st)
+        call time_sleep(SECOND / 4)
+        call file_read_all(name, after, st)
+        ticks = before /= after
+    end function ticks
+
+    subroutine test_descendants()
+        type(program_result_t) :: result
+        type(program_t) :: run
+        type(job_t) :: job
+        type(status_t) :: other
+        character(len=:), allocatable :: output, name
+        integer(int64) :: before
+        name = base // '/ends'
+        before = time_steady()
+        call program_run(self_as('parent', name, 'ends'), result, st, output=output)
+        call test_assert_equal_str(suite, 'ready' // new_line('a'), plain(output), 'a program with a descendant')
+        call test_assert(suite, time_steady() - before < 20 * SECOND, 'its descendant does not hold us')
+        call test_assert(suite, file_exists(name) .and. .not. ticks(name), 'the descendant ended with the program')
+        name = base // '/stays'
+        job = self_as('parent', name, 'stays')
+        job%output%kind = STREAM_NOTHING
+        call program_start(run, job, st)
+        do while (.not. file_exists(name) .and. time_steady() - before < 40 * SECOND)
+            call time_sleep(SECOND / 100)
+        end do
+        call test_assert(suite, ticks(name), 'the descendant runs')
+        call program_stop(run, st)
+        call test_assert(suite, st%ok(), 'stop', message(st))
+        call program_result(run, result, st, wait=.true.)
+        call test_assert(suite, st%ok() .and. result%stopped, 'result of a stopped program', message(st))
+        call test_assert(suite, .not. ticks(name), 'the descendant is stopped too')
+        call program_stop(run, st)
+        call test_assert(suite, st%ok(), 'stop an ended program', message(st))
+        call program_close(run, other)
+        name = base // '/left'
+        job = self_as('parent', name, 'stays')
+        job%output%kind = STREAM_NOTHING
+        call program_start(run, job, st)
+        do while (.not. file_exists(name) .and. time_steady() - before < 60 * SECOND)
+            call time_sleep(SECOND / 100)
+        end do
+        call program_close(run, st)
+        call test_assert(suite, st%ok() .and. .not. ticks(name), 'close stops everything', message(st))
+    end subroutine test_descendants
+
+    subroutine test_dialogue()
+        !! A program that answers line by line, as a language server does.
+        type(job_t) :: job
+        type(program_t) :: run
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(program_result_t) :: result
+        type(status_t) :: other
+        character(len=:), allocatable :: heard
+        character(len=1) :: digit
+        integer :: k
+        job = self_as('echo')
+        job%input%kind = STREAM_PIPE
+        job%output%kind = STREAM_PIPE
+        job%error%kind = STREAM_NOTHING
+        call queue_open(queue, st)
+        call program_start(run, job, st)
+        call test_assert(suite, st%ok(), 'start', message(st))
+        call program_result(run, result, st)
+        call test_assert_equal_int(suite, STD_ERR_BUSY, st%code, 'no result of a running program')
+        call queue_read(queue, run%output, 7, st)
+        heard = ''
+        do k = 1, 3
+            write (digit, '(i1)') k
+            call queue_write(queue, run%input, digit // new_line('a'), 8, st)
+            do while (index(heard, 'got ' // digit) == 0)
+                call queue_wait(queue, event, st, 20 * SECOND)
+                if (.not. st%ok() .or. event%kind == EVENT_NONE) exit
+                if (event%kind == EVENT_DATA .and. event%tag == 7) heard = heard // event%text
+            end do
+        end do
+        call test_assert_equal_str(suite, 'got 1 got 2 got 3 ', in_one_line(plain(heard)), 'answers')
+        call queue_wait(queue, event, st, SECOND / 50)
+        do while (event%kind == EVENT_WRITTEN)
+            call queue_wait(queue, event, st, SECOND / 50)
+        end do
+        call test_assert(suite, st%ok() .and. event%kind == EVENT_NONE, 'nothing happens', message(st))
+        call queue_program(queue, run, 9, st)
+        call pipe_close(run%input, st)
+        call test_assert(suite, st%ok(), 'close its input', message(st))
+        k = 0
+        do while (k /= 3)
+            call queue_wait(queue, event, st, 20 * SECOND)
+            if (.not. st%ok() .or. event%kind == EVENT_NONE) exit
+            if (event%kind == EVENT_CLOSED .and. event%tag == 7) k = k + 1
+            if (event%kind == EVENT_ENDED .and. event%tag == 9) k = k + 2
+        end do
+        call test_assert_equal_int(suite, 3, k, 'end of the output and of the program')
+        call program_result(run, result, st)
+        call test_assert(suite, st%ok() .and. result%exit_code == 0, 'its result', message(st))
+        call queue_close(queue, st)
+        call program_close(run, other)
+        call test_assert(suite, st%ok() .and. other%ok(), 'close')
+    end subroutine test_dialogue
+
+    function in_one_line(text) result(line)
+        character(*), intent(in) :: text
+        character(len=:), allocatable :: line
+        integer :: k
+        line = text
+        do k = 1, len(line)
+            if (line(k:k) == new_line('a')) line(k:k) = ' '
+        end do
+    end function in_one_line
+
+    subroutine test_several()
+        !! More programs than the queue has room for at first.
+        integer, parameter :: MANY = 12
+        type(program_t) :: runs(MANY)
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(program_result_t) :: result
+        type(status_t) :: other
+        character(len=8) :: time
+        integer :: k, order(MANY)
+        integer(int64) :: before
+        call queue_open(queue, st)
+        before = time_steady()
+        do k = 1, MANY
+            write (time, '(i0)') merge(1500, 300, k == 5)
+            call program_start(runs(k), self_as('sleep', trim(time)), st)
+            if (st%ok()) call queue_program(queue, runs(k), k, st)
+            if (.not. st%ok()) exit
+        end do
+        call test_assert(suite, st%ok(), 'start several', message(st))
+        order = 0
+        do k = 1, MANY
+            call queue_wait(queue, event, st, 30 * SECOND)
+            if (event%kind /= EVENT_ENDED) exit
+            order(k) = event%tag
+            call program_result(runs(event%tag), result, st)
+            if (.not. st%ok()) exit
+        end do
+        call test_assert_equal_int(suite, MANY * (MANY + 1) / 2, sum(order), 'every end arrives once')
+        call test_assert_equal_int(suite, 5, order(MANY), 'the slowest last')
+        call test_assert(suite, time_steady() - before < 5 * SECOND, 'at the same time')
+        do k = 1, MANY
+            call program_close(runs(k), other)
+        end do
+        ! a program that ended before the queue knew it
+        call program_start(runs(1), self_as('exit', '3'), st)
+        call time_sleep(SECOND / 2)
+        call queue_program(queue, runs(1), 1, st)
+        call queue_wait(queue, event, st, 20 * SECOND)
+        call test_assert_equal_int(suite, EVENT_ENDED, event%kind, 'an end in the past')
+        call program_close(runs(1), other)
+        ! forget a source
+        call program_start(runs(2), self_as('sleep', '100'), st)
+        call queue_program(queue, runs(2), 2, st)
+        call queue_remove(queue, 2)
+        call queue_wait(queue, event, st, SECOND / 2)
+        call test_assert_equal_int(suite, EVENT_NONE, event%kind, 'a removed source is silent')
+        call program_close(runs(2), other)
+        call queue_close(queue, st)
+    end subroutine test_several
+
+    subroutine test_wake()
+        type(queue_t) :: queue
+        type(event_t) :: event
+        integer(int64) :: before
+        call queue_open(queue, st)
+        call queue_wake(queue, st)
+        call queue_wait(queue, event, st, 20 * SECOND)
+        call test_assert(suite, st%ok() .and. event%kind == EVENT_WOKEN, 'wake', message(st))
+        before = time_steady()
+        call queue_wait(queue, event, st, SECOND / 10)
+        call test_assert(suite, event%kind == EVENT_NONE .and. time_steady() - before >= SECOND / 11, 'limit of waiting')
+        call queue_close(queue, st)
+        call queue_wait(queue, event, st)
+        call test_assert_equal_int(suite, STD_ERR_ARGUMENT, st%code, 'wait at a closed queue')
+    end subroutine test_wake
+
+    subroutine test_errors()
+        type(program_t) :: run
+        type(program_result_t) :: result
+        type(job_t) :: job
+        job%program = 'fortstd-has-no-such-program'
+        call program_start(run, job, st)
+        call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'missing program')
+        call program_result(run, result, st)
+        call test_assert_equal_int(suite, STD_ERR_ARGUMENT, st%code, 'result of nothing')
+        job = self_as('exit', 'a' // c_null_char)
+        call program_start(run, job, st)
+        call test_assert_equal_int(suite, STD_ERR_ARGUMENT, st%code, 'NUL in an argument')
+        call file_write_all(base // '/broken.exe', 'no program', st, permissions=int(o'755'))
+        job = self_as('exit', '3')
+        job%program = base // '/broken.exe'
+        call program_start(run, job, st)
+        call test_assert(suite, .not. st%ok(), 'a file that is no program')
+        call program_close(run, st)
+        call test_assert(suite, st%ok(), 'close a program that did not start', message(st))
+    end subroutine test_errors
+
+end program test_program

@@ -903,6 +903,9 @@ contains
     logical function host_can(ability)
         integer, intent(in) :: ability
         host_can = any(ability == [CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS])
+#ifndef FORTSTD_WEB
+        host_can = host_can .or. ability == CAN_START_PROGRAMS
+#endif
     end function host_can
 
     integer function host_error_code(number) result(code)

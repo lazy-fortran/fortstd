@@ -1,0 +1,466 @@
+module fortstd_program
+    !! Starting programs and waiting. A program gets a record of what it may
+    !! use. A queue collects what happens: bytes that were read or written, the
+    !! end of a program, a call from another thread. Names of programs, folders
+    !! and arguments keep blanks at their end.
+    use iso_c_binding, only: c_int, c_null_char
+    use iso_fortran_env, only: int64
+    use fortstd_status
+    use fortstd_string, only: string_list_t, to_upper
+    use fortstd_system
+    use fortstd_system_types, only: NO_HANDLE
+    use fortstd_program_types
+    use fortstd_host
+    ! As in fortstd_host, one of the three has contents.
+    use fortstd_program_posix
+    use fortstd_program_windows
+    use fortstd_program_none
+    implicit none
+    private
+
+    public :: STREAM_NOTHING, STREAM_SAME, STREAM_FILE, STREAM_PIPE, STREAM_OUTPUT
+    public :: EVENT_NONE, EVENT_DATA, EVENT_CLOSED, EVENT_WRITTEN, EVENT_ENDED, EVENT_WOKEN
+    public :: stream_t, job_t, pipe_t, program_t, program_result_t, event_t, queue_t
+
+    public :: program_start, program_result, program_stop, program_close, program_run, pipe_close
+    public :: queue_open, queue_close, queue_read, queue_write, queue_program, queue_remove, &
+        queue_wait, queue_wake
+    public :: environment_copy, environment_set, program_arguments
+
+    type :: text_t
+        character(len=:), allocatable :: buffer
+        integer(int64) :: n = 0
+    contains
+        procedure :: add => text_add
+        procedure :: all => text_all
+    end type text_t
+
+contains
+
+    ! programs
+
+    logical function possible(action, status)
+        character(*), intent(in) :: action
+        type(status_t), intent(out) :: status
+        possible = system_can(CAN_START_PROGRAMS)
+        if (.not. possible) status = status_fail(STD_ERR_UNSUPPORTED, action // &
+            ': this system cannot start programs')
+    end function possible
+
+    subroutine program_start(run, job, status)
+        !! Returns once the program runs. It is found as by `program_find`. With
+        !! STREAM_PIPE the caller's end is in `run%input`, `run%output` or
+        !! `run%error`. The program and its descendants end with `program_close`.
+        type(program_t), intent(out) :: run
+        type(job_t), intent(in) :: job
+        type(status_t), intent(out) :: status
+        type(job_t) :: found
+        character(len=:), allocatable :: here
+        integer :: k
+        if (.not. possible('start', status)) return
+        if (.not. allocated(job%program)) then
+            status = status_fail(STD_ERR_ARGUMENT, 'start: no program given')
+            return
+        end if
+        if (.not. usable(job%program, 'start', status)) return
+        do k = 1, job%arguments%n
+            if (index(job%arguments%items(k)%s, c_null_char) > 0) &
+                status = status_fail(STD_ERR_ARGUMENT, 'start ' // job%program // ': NUL in an argument')
+        end do
+        if (allocated(job%environment)) then
+            do k = 1, job%environment%n
+                if (index(job%environment%items(k)%s, c_null_char) > 0) &
+                    status = status_fail(STD_ERR_ARGUMENT, 'start ' // job%program // ': NUL in the environment')
+            end do
+        end if
+        if (.not. status%ok()) return
+        found = job
+        call program_find(job%program, found%program, status)
+        if (.not. status%ok()) return
+        if (job%folder%handle /= NO_HANDLE .and. .not. is_absolute(found%program)) then
+            ! the system would look from the new working folder
+            call name_resolve('.', here, status)
+            if (.not. status%ok()) return
+            found%program = here // '/' // found%program
+        end if
+        call report(status, jobs_start(found, run), 'start', job%program)
+    end subroutine program_start
+
+    pure logical function is_absolute(name)
+        character(*), intent(in) :: name
+        is_absolute = name(1:1) == '/'
+#ifdef FORTSTD_WINDOWS
+        is_absolute = is_absolute .or. name(1:1) == '\'
+        if (len(name) > 1) is_absolute = is_absolute .or. name(2:2) == ':'
+#endif
+    end function is_absolute
+
+    subroutine program_result(run, result, status, wait)
+        !! The result once the program has ended. Until then the status is
+        !! STD_ERR_BUSY without `wait`. Descendants that are still running are
+        !! stopped now, unless the job lets them outlive the program.
+        type(program_t), intent(inout) :: run
+        type(program_result_t), intent(out) :: result
+        type(status_t), intent(out) :: status
+        logical, intent(in), optional :: wait
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(status_t) :: closing
+        logical :: ended, waits
+        waits = .false.
+        if (present(wait)) waits = wait
+        if (.not. run%ended) then
+            if (run%handle == NO_HANDLE) then
+                status = status_fail(STD_ERR_ARGUMENT, 'result: no program was started')
+                return
+            end if
+            call report(status, jobs_collect(run, ended), 'result')
+            if (.not. status%ok()) return
+            if (.not. ended .and. waits) then
+                call queue_open(queue, status)
+                if (status%ok()) call queue_program(queue, run, 1, status)
+                if (status%ok()) call queue_wait(queue, event, status)
+                call queue_close(queue, closing)
+                if (.not. status%ok()) return
+                call report(status, jobs_collect(run, ended), 'result')
+                if (.not. status%ok()) return
+            end if
+            run%ended = ended
+            if (.not. ended) then
+                status = status_fail(STD_ERR_BUSY, 'result: the program is running')
+                return
+            end if
+        end if
+        result = run%result
+    end subroutine program_result
+
+    subroutine program_stop(run, status, politely)
+        !! Stops the program with its descendants at once, or `politely` with a
+        !! request that it may refuse. Windows knows no such request and stops
+        !! at once. The end arrives as usual, see `queue_program`.
+        type(program_t), intent(inout) :: run
+        type(status_t), intent(out) :: status
+        logical, intent(in), optional :: politely
+        logical :: asks
+        if (run%ended .or. run%handle == NO_HANDLE) return
+        asks = .false.
+        if (present(politely)) asks = politely
+        run%stopping = .true.
+        call report(status, jobs_stop(run, asks), 'stop')
+    end subroutine program_stop
+
+    subroutine program_close(run, status)
+        !! Closes the pipes and stops the program, if it is still running.
+        type(program_t), intent(inout) :: run
+        type(status_t), intent(out) :: status
+        type(program_result_t) :: result
+        type(status_t) :: other
+        call pipe_close(run%input, other)
+        call pipe_close(run%output, other)
+        call pipe_close(run%error, other)
+        if (run%handle /= NO_HANDLE .and. .not. run%ended) then
+            call program_stop(run, status)
+            if (status%ok()) call program_result(run, result, status, wait=.true.)
+        end if
+        call jobs_release(run)
+        run%handle = NO_HANDLE
+        run%group = NO_HANDLE
+    end subroutine program_close
+
+    subroutine pipe_close(pipe, status)
+        !! The program sees the end of its input.
+        type(pipe_t), intent(inout) :: pipe
+        type(status_t), intent(out) :: status
+        if (pipe%handle == NO_HANDLE) return
+        call report(status, host_close(pipe%handle), 'close pipe')
+        pipe%handle = NO_HANDLE
+    end subroutine pipe_close
+
+    subroutine program_run(job, result, status, input, output, error, limit)
+        !! Starts a program and waits for its end. `input` is given to it,
+        !! `output` and `error` are what it wrote. After `limit` nanoseconds it
+        !! is stopped. An exit code other than 0 is no error of the status.
+        type(job_t), intent(in) :: job
+        type(program_result_t), intent(out) :: result
+        type(status_t), intent(out) :: status
+        character(*), intent(in), optional :: input
+        character(len=:), allocatable, intent(out), optional :: output, error
+        integer(int64), intent(in), optional :: limit
+        integer, parameter :: ENDING = 1, INPUT_DONE = 2, FROM_OUTPUT = 3, FROM_ERROR = 4
+        type(job_t) :: started
+        type(program_t) :: run
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(status_t) :: other
+        type(text_t) :: texts(FROM_OUTPUT:FROM_ERROR)
+        integer(int64) :: deadline
+        integer :: open_sources
+        logical :: timed_out
+
+        started = job
+        if (present(input)) started%input = stream_t(STREAM_PIPE)
+        if (present(output)) started%output = stream_t(STREAM_PIPE)
+        if (present(error)) started%error = stream_t(STREAM_PIPE)
+        deadline = -1
+        if (present(limit)) deadline = time_steady() + limit
+        timed_out = .false.
+        open_sources = 1
+        call queue_open(queue, status)
+        if (status%ok()) call program_start(run, started, status)
+        if (status%ok()) call queue_program(queue, run, ENDING, status)
+        if (status%ok() .and. present(input)) then
+            open_sources = open_sources + 1
+            call queue_write(queue, run%input, input, INPUT_DONE, status)
+        end if
+        if (status%ok() .and. present(output)) then
+            open_sources = open_sources + 1
+            call queue_read(queue, run%output, FROM_OUTPUT, status)
+        end if
+        if (status%ok() .and. present(error)) then
+            open_sources = open_sources + 1
+            call queue_read(queue, run%error, FROM_ERROR, status)
+        end if
+        do while (status%ok() .and. open_sources > 0)
+            if (deadline >= 0) then
+                call queue_wait(queue, event, status, max(0_int64, deadline - time_steady()))
+            else
+                call queue_wait(queue, event, status)
+            end if
+            if (.not. status%ok()) exit
+            select case (event%kind)
+            case (EVENT_NONE)
+                timed_out = .true.
+                deadline = -1
+                call program_stop(run, status)
+            case (EVENT_DATA)
+                call texts(event%tag)%add(event%text)
+            case (EVENT_ENDED)
+                open_sources = open_sources - 1
+                ! stops descendants, which would keep the pipes open
+                call program_result(run, result, status)
+            case (EVENT_CLOSED, EVENT_WRITTEN)
+                open_sources = open_sources - 1
+                if (event%tag == INPUT_DONE) call pipe_close(run%input, other)
+            end select
+        end do
+        call queue_close(queue, other)
+        call program_close(run, other)
+        result%timed_out = timed_out
+        if (present(output)) output = texts(FROM_OUTPUT)%all()
+        if (present(error)) error = texts(FROM_ERROR)%all()
+    end subroutine program_run
+
+    subroutine text_add(self, part)
+        class(text_t), intent(inout) :: self
+        character(*), intent(in) :: part
+        character(len=:), allocatable :: grown
+        integer(int64) :: room
+        if (.not. allocated(self%buffer)) allocate (character(len=65536) :: self%buffer)
+        if (self%n + len(part) > len(self%buffer, int64)) then
+            room = max(2 * len(self%buffer, int64), self%n + len(part))
+            allocate (character(len=room) :: grown)
+            grown(1:self%n) = self%buffer(1:self%n)
+            call move_alloc(grown, self%buffer)
+        end if
+        self%buffer(self%n + 1:self%n + len(part)) = part
+        self%n = self%n + len(part)
+    end subroutine text_add
+
+    function text_all(self) result(text)
+        class(text_t), intent(in) :: self
+        character(len=:), allocatable :: text
+        text = ''
+        if (self%n > 0) text = self%buffer(1:self%n)
+    end function text_all
+
+    ! waiting
+
+    subroutine queue_open(queue, status)
+        type(queue_t), intent(out) :: queue
+        type(status_t), intent(out) :: status
+        if (.not. possible('open queue', status)) return
+        allocate (queue%sources(4), queue%retired(0))
+        call report(status, queue_make(queue), 'open queue')
+    end subroutine queue_open
+
+    subroutine queue_close(queue, status)
+        !! Pipes and programs stay open.
+        type(queue_t), intent(inout) :: queue
+        type(status_t), intent(out) :: status
+        if (queue%handle == NO_HANDLE) return
+        call queue_destroy(queue)
+        queue%handle = NO_HANDLE
+        queue%waker = NO_HANDLE
+        queue%n = 0
+    end subroutine queue_close
+
+    subroutine add_source(queue, source, action, status)
+        type(queue_t), intent(inout) :: queue
+        type(source_t), intent(in) :: source
+        character(*), intent(in) :: action
+        type(status_t), intent(out) :: status
+        type(source_t), allocatable :: grown(:)
+        integer(c_int) :: e
+        if (queue%handle == NO_HANDLE) then
+            status = status_fail(STD_ERR_ARGUMENT, action // ': the queue is not open')
+            return
+        end if
+        if (queue%n == size(queue%sources)) then
+            allocate (grown(2 * queue%n))
+            grown(1:queue%n) = queue%sources
+            call move_alloc(grown, queue%sources)
+        end if
+        queue%n = queue%n + 1
+        queue%sources(queue%n) = source
+        e = queue_add(queue, queue%n)
+        if (e /= 0) queue%n = queue%n - 1
+        call report(status, e, action)
+    end subroutine add_source
+
+    subroutine queue_read(queue, pipe, tag, status)
+        !! Everything that arrives comes as EVENT_DATA, the end as EVENT_CLOSED.
+        type(queue_t), intent(inout) :: queue
+        type(pipe_t), intent(in) :: pipe
+        integer, intent(in) :: tag
+        type(status_t), intent(out) :: status
+        type(source_t) :: source
+        source%kind = SOURCE_READ
+        source%tag = tag
+        source%handle = pipe%handle
+        call add_source(queue, source, 'read', status)
+    end subroutine queue_read
+
+    subroutine queue_write(queue, pipe, text, tag, status)
+        !! EVENT_WRITTEN reports that all of `text` was taken, EVENT_CLOSED that
+        !! the program stopped reading. Only then a pipe takes the next text.
+        type(queue_t), intent(inout) :: queue
+        type(pipe_t), intent(in) :: pipe
+        character(*), intent(in) :: text
+        integer, intent(in) :: tag
+        type(status_t), intent(out) :: status
+        type(source_t) :: source
+        source%kind = SOURCE_WRITE
+        source%tag = tag
+        source%handle = pipe%handle
+        source%text = text
+        call add_source(queue, source, 'write', status)
+    end subroutine queue_write
+
+    subroutine queue_program(queue, run, tag, status)
+        !! The end of the program comes as EVENT_ENDED. Then `program_result`
+        !! has the result.
+        type(queue_t), intent(inout) :: queue
+        type(program_t), intent(in) :: run
+        integer, intent(in) :: tag
+        type(status_t), intent(out) :: status
+        type(source_t) :: source
+        source%kind = SOURCE_PROGRAM
+        source%tag = tag
+        source%handle = run%alert
+        call add_source(queue, source, 'wait for program', status)
+    end subroutine queue_program
+
+    subroutine queue_remove(queue, tag)
+        !! Forgets the sources with this tag. Do this before their pipe or
+        !! program is closed, if the queue stays in use.
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: tag
+        integer :: k
+        do k = queue%n, 1, -1
+            if (queue%sources(k)%tag == tag) call queue_drop(queue, k)
+        end do
+    end subroutine queue_remove
+
+    subroutine queue_wait(queue, event, status, limit)
+        !! The next event. EVENT_NONE comes after `limit` nanoseconds. Without a
+        !! limit it waits, also if the queue has no source.
+        type(queue_t), intent(inout) :: queue
+        type(event_t), intent(out) :: event
+        type(status_t), intent(out) :: status
+        integer(int64), intent(in), optional :: limit
+        integer(int64) :: deadline, rest
+        integer(c_int) :: e
+        if (queue%handle == NO_HANDLE) then
+            status = status_fail(STD_ERR_ARGUMENT, 'wait: the queue is not open')
+            return
+        end if
+        rest = -1
+        if (present(limit)) then
+            rest = max(0_int64, limit)
+            deadline = time_steady() + rest
+        end if
+        do
+            e = queue_take(queue, rest, event)
+            if (e /= 0 .or. event%kind /= EVENT_NONE) exit
+            if (present(limit)) then
+                rest = deadline - time_steady()
+                if (rest <= 0) exit
+            end if
+        end do
+        call report(status, e, 'wait')
+        if (event%status%system_error /= 0) &
+            call report(event%status, int(event%status%system_error, c_int), 'stream')
+    end subroutine queue_wait
+
+    subroutine queue_wake(queue, status)
+        !! Lets `queue_wait` return EVENT_WOKEN. Any thread may call it. Several
+        !! calls may give one event.
+        type(queue_t), intent(in) :: queue
+        type(status_t), intent(out) :: status
+        call report(status, queue_signal(queue), 'wake')
+    end subroutine queue_wake
+
+    ! environment
+
+    subroutine program_arguments(list)
+        !! The arguments of this program. Unlike get_command_argument, it gives
+        !! UTF-8 on Windows too.
+        type(string_list_t), intent(out) :: list
+#ifdef FORTSTD_WINDOWS
+        call jobs_arguments(list)
+#else
+        character(len=:), allocatable :: text
+        integer :: k, n
+        do k = 1, command_argument_count()
+            call get_command_argument(k, length=n)
+            allocate (character(len=n) :: text)
+            if (n > 0) call get_command_argument(k, text)
+            call list%push(text)
+            deallocate (text)
+        end do
+#endif
+    end subroutine program_arguments
+
+    subroutine environment_copy(list)
+        !! The environment of this program as NAME=value.
+        type(string_list_t), intent(out) :: list
+        call jobs_environment(list)
+    end subroutine environment_copy
+
+    subroutine environment_set(list, name, value)
+        !! Adds or replaces a variable, and removes it without a value.
+        type(string_list_t), intent(inout) :: list
+        character(*), intent(in) :: name
+        character(*), intent(in), optional :: value
+        type(string_list_t) :: kept
+        integer :: k
+        do k = 1, list%n
+            if (.not. names_it(list%items(k)%s)) call kept%push(list%items(k)%s)
+        end do
+        if (present(value)) call kept%push(name // '=' // value)
+        list = kept
+    contains
+        logical function names_it(entry)
+            character(*), intent(in) :: entry
+            names_it = .false.
+            if (len(entry) <= len(name)) return
+            if (entry(len(name) + 1:len(name) + 1) /= '=') return
+#ifdef FORTSTD_WINDOWS
+            names_it = to_upper(entry(1:len(name))) == to_upper(name)
+#else
+            names_it = entry(1:len(name)) == name
+#endif
+        end function names_it
+    end subroutine environment_set
+
+end module fortstd_program

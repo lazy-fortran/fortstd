@@ -23,6 +23,12 @@ module fortstd_json_build
 
 contains
 
+    pure logical function needs_comma(jb)
+        type(json_builder_t), intent(in) :: jb
+        needs_comma = .false.
+        if (jb%depth > 0) needs_comma = jb%needs_comma_stack(jb%depth)
+    end function needs_comma
+
     function json_new() result(jb)
         type(json_builder_t) :: jb
         call jb%buf%clear()
@@ -34,7 +40,7 @@ contains
 
     subroutine json_object_start(jb)
         type(json_builder_t), intent(inout) :: jb
-        if (jb%depth > 0 .and. jb%needs_comma_stack(jb%depth)) then
+        if (needs_comma(jb)) then
             call jb%buf%add(',')
         end if
         call jb%buf%add('{')
@@ -52,7 +58,7 @@ contains
 
     subroutine json_array_start(jb)
         type(json_builder_t), intent(inout) :: jb
-        if (jb%depth > 0 .and. jb%needs_comma_stack(jb%depth)) then
+        if (needs_comma(jb)) then
             call jb%buf%add(',')
         end if
         call jb%buf%add('[')
@@ -72,7 +78,7 @@ contains
         type(json_builder_t), intent(inout) :: jb
         character(len=*), intent(in) :: name
         character(len=:), allocatable :: escaped
-        if (jb%depth > 0 .and. jb%needs_comma_stack(jb%depth)) then
+        if (needs_comma(jb)) then
             call jb%buf%add(',')
         end if
         call jb%buf%add('"')
@@ -86,7 +92,7 @@ contains
         type(json_builder_t), intent(inout) :: jb
         character(len=*), intent(in) :: val
         character(len=:), allocatable :: escaped
-        if (jb%depth > 0 .and. jb%needs_comma_stack(jb%depth) .and. &
+        if (needs_comma(jb) .and. &
             .not. jb%in_object_stack(jb%depth)) then
             call jb%buf%add(',')
         end if
@@ -101,7 +107,7 @@ contains
         type(json_builder_t), intent(inout) :: jb
         integer, intent(in) :: val
         character(len=32) :: buf
-        if (jb%depth > 0 .and. jb%needs_comma_stack(jb%depth) .and. &
+        if (needs_comma(jb) .and. &
             .not. jb%in_object_stack(jb%depth)) then
             call jb%buf%add(',')
         end if
@@ -115,7 +121,7 @@ contains
         type(json_builder_t), intent(inout) :: jb
         real(real64), intent(in) :: val
         character(len=64) :: buf
-        if (jb%depth > 0 .and. jb%needs_comma_stack(jb%depth) .and. &
+        if (needs_comma(jb) .and. &
             .not. jb%in_object_stack(jb%depth)) then
             call jb%buf%add(',')
         end if
@@ -131,7 +137,7 @@ contains
     subroutine json_value_bool(jb, val)
         type(json_builder_t), intent(inout) :: jb
         logical, intent(in) :: val
-        if (jb%depth > 0 .and. jb%needs_comma_stack(jb%depth) .and. &
+        if (needs_comma(jb) .and. &
             .not. jb%in_object_stack(jb%depth)) then
             call jb%buf%add(',')
         end if
@@ -145,7 +151,7 @@ contains
 
     subroutine json_value_null(jb)
         type(json_builder_t), intent(inout) :: jb
-        if (jb%depth > 0 .and. jb%needs_comma_stack(jb%depth) .and. &
+        if (needs_comma(jb) .and. &
             .not. jb%in_object_stack(jb%depth)) then
             call jb%buf%add(',')
         end if

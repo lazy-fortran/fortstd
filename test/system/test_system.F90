@@ -175,7 +175,7 @@ contains
         files = 0
         folders = 0
         do k = 1, names%n
-            if (kinds(k) == KIND_FILE .and. names%items(k)%s(1:5) == 'entry') files = files + 1
+            if (kinds(k) == KIND_FILE .and. index(names%items(k)%s, 'entry') == 1) files = files + 1
             if (kinds(k) == KIND_FOLDER .and. names%items(k)%s == 'c') folders = folders + 1
         end do
         call test_assert(suite, st%ok() .and. names%n == 301 .and. files == 300 .and. folders == 1, &
