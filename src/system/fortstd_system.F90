@@ -27,7 +27,8 @@ module fortstd_system
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
         file_set_permissions, file_set_modified, file_remove, file_is_program, file_is_own
     public :: folder_open, folder_close, folder_exists, folder_list, folder_create, folder_remove, &
-        folder_remove_tree, folder_sync, folder_free_space, folder_temporary, folder_create_temporary, disk_sync
+        folder_remove_tree, folder_sync, folder_free_space, folder_temporary, folder_create_temporary, disk_sync, &
+        folder_locks_shared
     public :: name_rename, name_resolve, name_key, link_create, link_read, program_find, program_own, program_open_own
     public :: time_now, time_steady, time_sleep
     public :: random_bytes, random_name
@@ -1002,6 +1003,22 @@ contains
         call report(status, host_sync_disk(folder), 'make the disk permanent', name)
         call folder_close(folder, closing)
     end subroutine disk_sync
+
+    subroutine folder_locks_shared(name, shared, status, at)
+        !! Whether a lock on a file in the folder also holds for programs on
+        !! other computers that use the same folder over the network.
+        character(*), intent(in) :: name
+        logical, intent(out) :: shared
+        type(status_t), intent(out) :: status
+        type(folder_t), intent(in), optional :: at
+        type(folder_t) :: folder
+        type(status_t) :: closing
+        shared = .false.
+        call folder_open(folder, name, status, at)
+        if (.not. status%ok()) return
+        call report(status, host_locks_shared(folder, shared), 'ask about locks', name)
+        call folder_close(folder, closing)
+    end subroutine folder_locks_shared
 
     subroutine folder_free_space(name, bytes, status, at, total)
         !! Bytes that this user can still write on the disk of the folder, and the
