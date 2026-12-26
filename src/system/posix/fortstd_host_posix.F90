@@ -504,6 +504,9 @@ contains
         type(stat_t), intent(in) :: st
         type(file_info_t), intent(inout) :: info
         integer :: mode
+#ifdef FORTSTD_LINUX
+        integer(int64) :: major, minor
+#endif
         mode = iand(int(st%mode), 65535)
         select case (iand(mode, S_IFMT))
         case (S_IFREG); info%kind = KIND_FILE
@@ -518,7 +521,11 @@ contains
         info%modified = st%mtime%sec * SECOND + st%mtime%nsec
         info%changed = st%ctime%sec * SECOND + st%ctime%nsec
         info%links = st%nlink
-        info%device = ior(ishft(int(st%dev_major, int64), 32), int(st%dev_minor, int64))
+        major = int(st%dev_major, int64)
+        minor = int(st%dev_minor, int64)
+        ! the number that C programs see in st_dev
+        info%device = ior(ior(iand(minor, 255_int64), ishft(iand(major, 4095_int64), 8)), &
+            ior(ishft(iand(minor, not(255_int64)), 12), ishft(iand(major, not(4095_int64)), 32)))
 #else
         info%modified = st%mtime * SECOND + st%mtime_ns
         info%changed = st%ctime * SECOND + st%ctime_ns
