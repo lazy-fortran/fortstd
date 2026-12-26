@@ -468,7 +468,7 @@ contains
         logical, intent(out) :: valid
         integer, intent(out) :: error_offset
         character(len=:), allocatable :: buf
-        integer :: n, last
+        integer :: n, last, plain
         character(len=1) :: ch
         integer :: code, low, ios, escape_start
         character(len=4) :: hex
@@ -502,8 +502,13 @@ contains
                 return
             end if
             if (ch /= achar(92)) then
-                call put(ch)
-                p%pos = p%pos + 1
+                plain = p%pos
+                do while (p%pos < last)
+                    ch = p%input(p%pos:p%pos)
+                    if (ch == achar(92) .or. iachar(ch) < 32) exit
+                    p%pos = p%pos + 1
+                end do
+                call put(p%input(plain:p%pos - 1))
                 cycle
             end if
             escape_start = p%pos
