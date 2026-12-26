@@ -68,6 +68,7 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
       fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fx (cache and temporary folders) and tx.
 - [x] Programs: start, stop, consumption, end with the caller, queue for waiting. Linux, macOS and Windows, the browser reports `unsupported`.
 - [x] Watching folders as a source of the queue. Linux, macOS and Windows.
+- [x] Files mapped into memory, read and written from any variable, and loops in threads, for fortio.
 - [ ] Common memory of two programs.
 - [ ] Confinement and limits on Linux, starter program. Examination of macOS and Windows.
 - [ ] Network and terminal.

@@ -11,7 +11,7 @@ module fortstd_host_posix
     implicit none
     private
 
-    public :: host_open, host_close, host_read, host_write, host_sync, host_resize, host_lock, &
+    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
@@ -205,6 +205,22 @@ module fortstd_host_posix
             integer(c_int64_t), value :: offset
             integer(size_kind) :: got
         end function c_pread
+
+        function c_mmap(address, n, protection, flags, fd, offset) bind(C, name='mmap') result(at)
+            import :: c_int, c_int64_t, c_ptr, c_intptr_t, size_kind
+            type(c_ptr), value :: address
+            integer(size_kind), value :: n
+            integer(c_int), value :: protection, flags, fd
+            integer(c_int64_t), value :: offset
+            integer(c_intptr_t) :: at
+        end function c_mmap
+
+        function c_munmap(address, n) bind(C, name='munmap') result(rc)
+            import :: c_int, c_ptr, size_kind
+            type(c_ptr), value :: address
+            integer(size_kind), value :: n
+            integer(c_int) :: rc
+        end function c_munmap
 
         function c_pwrite(fd, buffer, n, offset) bind(C, name='pwrite') result(got)
             import :: c_int, c_char, c_int64_t, size_kind
@@ -577,6 +593,27 @@ contains
         end do
         got = 0
     end function host_write
+
+    integer(c_int) function host_map(handle, n, address) result(e)
+        integer(int64), intent(in) :: handle, n
+        type(c_ptr), intent(out) :: address
+        integer(c_int), parameter :: PROT_READ = 1, MAP_PRIVATE = 2
+        integer(c_intptr_t) :: at
+        address = c_null_ptr
+        at = c_mmap(c_null_ptr, int(n, size_kind), PROT_READ, MAP_PRIVATE, int(handle, c_int), 0_c_int64_t)
+        if (at == -1) then
+            e = last_error()
+        else
+            e = 0
+            address = transfer(at, address)
+        end if
+    end function host_map
+
+    integer(c_int) function host_unmap(address, n) result(e)
+        type(c_ptr), intent(in) :: address
+        integer(int64), intent(in) :: n
+        e = outcome(c_munmap(address, int(n, size_kind)))
+    end function host_unmap
 
     integer(c_int) function host_sync(handle) result(e)
         integer(int64), intent(in) :: handle
@@ -1336,9 +1373,9 @@ contains
 
     logical function host_can(ability)
         integer, intent(in) :: ability
-        host_can = any(ability == [CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS])
+        host_can = any(ability == [CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_MAP_FILES])
 #ifndef FORTSTD_WEB
-        host_can = host_can .or. ability == CAN_START_PROGRAMS
+        host_can = host_can .or. ability == CAN_START_PROGRAMS .or. ability == CAN_USE_THREADS
 #endif
     end function host_can
 

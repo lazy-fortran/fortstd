@@ -2,8 +2,8 @@ program test_system
     !! The system interface against the operating system itself: one set of
     !! tests for all systems. Values the interface reports are compared with
     !! what standard Fortran sees or with what was set before.
-    use iso_c_binding, only: c_null_char
-    use iso_fortran_env, only: int64
+    use iso_c_binding, only: c_null_char, c_loc
+    use iso_fortran_env, only: int8, int64, real64
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system
@@ -25,6 +25,7 @@ program test_system
         call folder_open(top, base, st)
         call test_assert(suite, st%ok(), 'open a folder', message(st))
         call test_handles()
+        call test_memory()
         call test_whole_files()
         call test_folders()
         call test_names()
@@ -203,6 +204,52 @@ contains
         call file_info('data', info, st, top)
         call test_assert(suite, info%size == 0, 'empty an existing file')
     end subroutine test_handles
+
+    subroutine test_memory()
+        !! Files read and written without a copy, and mapped into memory.
+        type(file_t) :: file
+        type(file_map_t) :: map, empty
+        type(folder_t) :: folder
+        real(real64), target :: field(3000), back(3000)
+        integer(int64) :: got
+        integer(int8), allocatable :: bytes(:)
+        integer :: k
+        field = [(1.0_real64 / k, k = 1, size(field))]
+        call file_open(file, 'field', OPEN_READ_WRITE, st, MUST_CREATE, at=top)
+        call file_write_from(file, 3_int64, c_loc(field), 8 * size(field, kind=int64), st)
+        call test_assert(suite, st%ok(), 'write a field', message(st))
+        back = 0
+        call file_read_into(file, 3_int64 + 80, c_loc(back(11)), 8 * size(field, kind=int64), got, st)
+        call test_assert(suite, st%ok() .and. got == 8 * (size(field) - 10), 'read to the end', message(st))
+        call test_assert(suite, all(back(11:) == field(11:)) .and. all(back(:10) == 0), 'part of a field')
+        call file_map(file, map, st)
+        call test_assert(suite, st%ok(), 'map a file', message(st))
+        call file_close(file, st)
+        bytes = [spread(0_int8, 1, 3), transfer(field, bytes)]
+        call test_assert_equal_int(suite, size(bytes), size(map%bytes), 'size of a mapped file')
+        call test_assert(suite, all(map%bytes == bytes), 'content of a mapped file, also after closing')
+        call file_unmap(map, st)
+        call test_assert(suite, st%ok() .and. .not. associated(map%bytes), 'unmap', message(st))
+        call file_unmap(map, st)
+        call test_assert(suite, st%ok(), 'unmap again', message(st))
+        call file_open(file, 'nothing', OPEN_READ_WRITE, st, MUST_CREATE, at=top)
+        call file_map(file, empty, st)
+        call test_assert(suite, st%ok() .and. associated(empty%bytes) .and. size(empty%bytes) == 0, &
+            'map an empty file', message(st))
+        call file_unmap(empty, st)
+        call test_assert(suite, st%ok(), 'unmap an empty file', message(st))
+        call file_close(file, st)
+        call file_remove('nothing', st, top)
+        call file_remove('field', st, top)
+        call test_assert(suite, st%ok(), 'remove a file that was mapped', message(st))
+        call file_map(file, map, st)
+        call test_assert(suite, .not. st%ok() .and. .not. associated(map%bytes), 'a closed file is not mapped')
+        call folder_open(folder, base, st)
+        file%handle = folder%handle
+        call file_map(file, map, st)
+        call test_assert(suite, .not. st%ok() .and. .not. associated(map%bytes), 'a folder is not mapped')
+        call folder_close(folder, st)
+    end subroutine test_memory
 
     integer(int64) function no_handle()
         type(file_t) :: fresh

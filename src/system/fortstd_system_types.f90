@@ -1,7 +1,7 @@
 module fortstd_system_types
     !! Types and constants shared by the system interface and its version for
     !! each operating system.
-    use iso_fortran_env, only: int64
+    use iso_fortran_env, only: int8, int64
     implicit none
     private
 
@@ -13,13 +13,18 @@ module fortstd_system_types
         MUST_CREATE = 3
 
     integer, parameter, public :: CAN_USE_FILES = 1, CAN_LINK = 2, CAN_SET_PERMISSIONS = 3, &
-        CAN_START_PROGRAMS = 4
+        CAN_START_PROGRAMS = 4, CAN_MAP_FILES = 5, CAN_USE_THREADS = 6
 
     integer(int64), parameter, public :: NO_HANDLE = -1
 
     type, public :: file_t
         integer(int64) :: handle = NO_HANDLE
     end type file_t
+
+    type, public :: file_map_t
+        !! The content of a file in memory, for reading only.
+        integer(int8), pointer, contiguous :: bytes(:) => null()
+    end type file_map_t
 
     type, public :: folder_t
         !! An open folder. Names given together with it start there.

@@ -11,7 +11,7 @@ module fortstd_host_windows
     implicit none
     private
 
-    public :: host_open, host_close, host_read, host_write, host_sync, host_resize, host_lock, &
+    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
@@ -125,6 +125,29 @@ module fortstd_host_windows
             type(overlapped_t), intent(inout) :: position
             integer(c_int) :: ok
         end function w_write
+
+        function w_create_mapping(h, security, protection, high, low, name) &
+                bind(C, name='CreateFileMappingW') result(mapping)
+            import :: HND, DW, c_ptr
+            integer(HND), value :: h
+            type(c_ptr), value :: security, name
+            integer(DW), value :: protection, high, low
+            integer(HND) :: mapping
+        end function w_create_mapping
+
+        function w_map_view(mapping, access, high, low, n) bind(C, name='MapViewOfFile') result(address)
+            import :: HND, DW, c_ptr, c_size_t
+            integer(HND), value :: mapping
+            integer(DW), value :: access, high, low
+            integer(c_size_t), value :: n
+            type(c_ptr) :: address
+        end function w_map_view
+
+        function w_unmap_view(address) bind(C, name='UnmapViewOfFile') result(ok)
+            import :: c_ptr, c_int
+            type(c_ptr), value :: address
+            integer(c_int) :: ok
+        end function w_unmap_view
 
         function w_flush(h) bind(C, name='FlushFileBuffers') result(ok)
             import :: HND, c_int
@@ -618,6 +641,28 @@ contains
         e = outcome(w_write(int(handle, HND), buffer, int(min(n, LARGEST_TRANSFER), DW), count, position))
         got = count
     end function host_write
+
+    integer(c_int) function host_map(handle, n, address) result(e)
+        integer(int64), intent(in) :: handle, n
+        type(c_ptr), intent(out) :: address
+        integer(DW), parameter :: PAGE_READONLY = 2, FILE_MAP_READ = 4
+        integer(HND) :: mapping
+        address = c_null_ptr
+        mapping = w_create_mapping(int(handle, HND), c_null_ptr, PAGE_READONLY, 0_DW, 0_DW, c_null_ptr)
+        e = 0
+        if (mapping == 0) e = w_last_error()
+        if (e /= 0) return
+        address = w_map_view(mapping, FILE_MAP_READ, 0_DW, 0_DW, int(n, c_size_t))
+        if (.not. c_associated(address)) e = w_last_error()
+        if (w_close(mapping) == 0 .and. e == 0) e = w_last_error()      ! the view keeps it
+    end function host_map
+
+    integer(c_int) function host_unmap(address, n) result(e)
+        type(c_ptr), intent(in) :: address
+        integer(int64), intent(in) :: n
+        e = 0
+        if (n > 0) e = outcome(w_unmap_view(address))
+    end function host_unmap
 
     integer(c_int) function host_sync(handle) result(e)
         integer(int64), intent(in) :: handle
@@ -1249,7 +1294,7 @@ contains
         !! Links need a right that ordinary users may lack, and only the
         !! read-only mark exists of the permissions.
         integer, intent(in) :: ability
-        host_can = ability == CAN_USE_FILES .or. ability == CAN_START_PROGRAMS
+        host_can = any(ability == [CAN_USE_FILES, CAN_START_PROGRAMS, CAN_MAP_FILES, CAN_USE_THREADS])
     end function host_can
 
     integer function host_error_code(number) result(code)
