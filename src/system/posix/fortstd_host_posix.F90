@@ -18,7 +18,11 @@ module fortstd_host_posix
         host_process_id, host_cores, host_page_size, host_memory, host_can, &
         host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
-        host_is_program, last_error
+        host_is_program, host_parent_id, host_process_identity, host_processor, host_catch_stop, &
+        host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, last_error
+
+    ! set by the procedure that the system calls when this program shall stop
+    integer(c_int), volatile, save :: stop_asked = 0
 
 #ifdef FORTSTD_WEB
     ! The addresses have 32 bits, whatever processor the compiler runs on.
@@ -30,6 +34,7 @@ module fortstd_host_posix
     integer(c_int), parameter :: EINTR = 4, EEXIST = 17, EINVAL = 22, EIO = 5, ENOENT = 2, &
         ENOTDIR = 20, EPERM = 1, EACCES = 13, EROFS = 30, EBUSY = 16, ETXTBSY = 26
 #endif
+    integer(c_int), parameter :: SIGTERM = 15
     integer(c_int), parameter :: LOCK_SH = 1, LOCK_EX = 2, LOCK_NB = 4, LOCK_UN = 8
     integer, parameter :: S_IFMT = int(o'170000'), S_IFDIR = int(o'040000'), &
         S_IFREG = int(o'100000'), S_IFLNK = int(o'120000')
@@ -353,6 +358,25 @@ module fortstd_host_posix
             integer(c_int) :: pid
         end function c_getpid
 
+        function c_getppid() bind(C, name='getppid') result(pid)
+            import :: c_int
+            integer(c_int) :: pid
+        end function c_getppid
+
+        function c_geteuid() bind(C, name='geteuid') result(uid)
+            import :: c_int
+            integer(c_int) :: uid
+        end function c_geteuid
+
+#ifndef FORTSTD_WEB
+        function c_signal(number, handler) bind(C, name='signal') result(before)
+            import :: c_int, c_funptr
+            integer(c_int), value :: number
+            type(c_funptr), value :: handler
+            type(c_funptr) :: before
+        end function c_signal
+#endif
+
         function c_getuid() bind(C, name='getuid') result(uid)
             import :: c_int
             integer(c_int) :: uid
@@ -407,7 +431,42 @@ module fortstd_host_posix
         end function c_affinity
 #endif
 
+#ifdef FORTSTD_LINUX
+        function c_share_blocks(to, request, from) bind(C, name='ioctl') result(rc)
+            import :: c_int, c_long
+            integer(c_int), value :: to, from
+            integer(c_long), value :: request
+            integer(c_int) :: rc
+        end function c_share_blocks
+#endif
+
 #ifdef FORTSTD_MACOS
+        function c_clone(from, at, path, flags) bind(C, name='fclonefileat') result(rc)
+            import :: c_int, c_char
+            integer(c_int), value :: from, at, flags
+            character(kind=c_char), intent(in) :: path(*)
+            integer(c_int) :: rc
+        end function c_clone
+
+        function c_fact(name, value, size, new, new_size) bind(C, name='sysctlbyname') result(rc)
+            import :: c_int, c_char, c_ptr, size_kind
+            character(kind=c_char), intent(in) :: name(*)
+            character(kind=c_char), intent(inout) :: value(*)
+            integer(size_kind), intent(inout) :: size
+            type(c_ptr), value :: new
+            integer(size_kind), value :: new_size
+            integer(c_int) :: rc
+        end function c_fact
+
+        ! declared as in fortstd_family_posix
+        function c_process_facts(pid, what, detail, facts, size) bind(C, name='proc_pidinfo') result(n)
+            import :: c_int, c_int64_t
+            integer(c_int), value :: pid, what, size
+            integer(c_int64_t), value :: detail
+            integer(c_int64_t), intent(out) :: facts(*)
+            integer(c_int) :: n
+        end function c_process_facts
+
         function c_executable(path, n) bind(C, name='_NSGetExecutablePath') result(rc)
             import :: c_int, c_int32_t, c_char
             character(kind=c_char), intent(inout) :: path(*)
@@ -601,6 +660,7 @@ contains
         info%permissions = iand(mode, int(o'7777'))
         info%size = st%size
         info%id = st%ino
+        info%owner = iand(int(st%uid, int64), int(z'FFFFFFFF', int64))
 #ifdef FORTSTD_LINUX
         info%modified = st%mtime%sec * SECOND + st%mtime%nsec
         info%changed = st%ctime%sec * SECOND + st%ctime%nsec
@@ -883,6 +943,236 @@ contains
     integer function host_process_id()
         host_process_id = c_getpid()
     end function host_process_id
+
+    integer function host_parent_id()
+        host_parent_id = c_getppid()
+    end function host_parent_id
+
+    integer(c_int) function host_process_identity(number, identity) result(e)
+        !! When the process started, in units that the system does not repeat.
+        integer, intent(in) :: number
+        character(len=:), allocatable, intent(out) :: identity
+#ifdef FORTSTD_LINUX
+        character(len=:), allocatable :: line
+        character(len=20) :: digits
+        integer :: k, field, first
+        identity = ''
+        e = ENOENT
+        write (digits, '(i0)') number
+        if (.not. line_of('/proc/' // trim(digits) // '/stat', 1, line)) return
+        ! The name of the program in parentheses comes before the state, field 3.
+        k = index(line, ') ', back=.true.) + 2
+        if (scan(line(k:k), 'ZX') > 0) return
+        do field = 3, 21
+            k = k + index(line(k:), ' ')
+        end do
+        first = k
+        identity = line(first:first + index(line(first:), ' ') - 2)
+        e = 0
+#else
+#ifdef FORTSTD_MACOS
+        integer(c_int), parameter :: START_TIME = 3, ENDED = 5
+        integer(c_int64_t) :: facts(17)     ! struct proc_bsdinfo
+        integer(c_int32_t) :: words(2)
+        character(len=40) :: text
+        identity = ''
+        facts = 0
+        ! detail 1 also shows an ended process, whose state is then ENDED
+        if (c_process_facts(int(number, c_int), START_TIME, 1_c_int64_t, facts, 136_c_int) /= 136) then
+            e = ENOENT
+            if (last_error() == EPERM) e = EPERM
+            return
+        end if
+        words = transfer(facts(1), words)
+        e = ENOENT
+        if (words(2) == ENDED) return
+        write (text, '(i0,".",i6.6)') facts(16), facts(17)
+        identity = trim(text)
+        e = 0
+#else
+        identity = ''
+        e = ENOTSUP
+#endif
+#endif
+    end function host_process_identity
+
+    integer(c_int) function host_processor(text) result(e)
+        character(len=:), allocatable, intent(out) :: text
+#ifdef FORTSTD_LINUX
+        character(*), parameter :: FACTS(6) = [character(len=10) :: 'vendor_id', 'cpu family', 'model', &
+            'flags', 'Features', 'CPU part']
+        character(len=8192) :: line
+        integer :: unit, status, k
+        text = ''
+        e = ENOTSUP
+        open (newunit=unit, file='/proc/cpuinfo', status='old', action='read', iostat=status)
+        if (status /= 0) return
+        do
+            read (unit, '(a)', iostat=status) line
+            if (status /= 0) exit
+            if (len_trim(line) == 0 .and. len(text) > 0) exit   ! end of the first processor
+            do k = 1, size(FACTS)
+                if (index(line, trim(FACTS(k))) == 1) then
+                    text = text // trim(line) // ';'
+                    exit
+                end if
+            end do
+        end do
+        close (unit)
+        if (len(text) > 0) e = 0
+#else
+#ifdef FORTSTD_MACOS
+        character(*), parameter :: NUMBERS(3) = [character(len=13) :: 'hw.cputype', 'hw.cpusubtype', &
+            'hw.cpufamily']
+        character(*), parameter :: ABILITIES(3) = [character(len=27) :: 'machdep.cpu.features', &
+            'machdep.cpu.extfeatures', 'machdep.cpu.leaf7_features']
+        character(len=:), allocatable :: value
+        character(len=20) :: digits
+        integer(int64) :: number
+        integer(c_int32_t) :: word
+        integer(c_int32_t) :: kind
+        integer :: k
+        text = 'darwin:'
+        kind = 0
+        do k = 1, 3
+            e = fact(trim(NUMBERS(k)), value)
+            if (e /= 0) return
+            word = transfer(value, word)
+            if (k == 1) kind = word
+            number = iand(int(word, int64), int(z'FFFFFFFF', int64))
+            write (digits, '(i0)') number
+            text = text // trim(digits) // ':'
+        end do
+        e = fact('machdep.cpu.brand_string', value)
+        if (e /= 0) return
+        text = text // value(1:index(value // c_null_char, c_null_char) - 1)
+        ! The family names an Apple processor. Intel's have abilities that the
+        ! system may have switched off.
+        if (iand(kind, 16777215_c_int32_t) /= 7) return
+        do k = 1, 3
+            e = fact(trim(ABILITIES(k)), value)
+            if (e /= 0) return
+            text = text // ':' // value(1:index(value // c_null_char, c_null_char) - 1)
+        end do
+#else
+        text = ''
+        e = ENOTSUP
+#endif
+#endif
+    end function host_processor
+
+#ifdef FORTSTD_MACOS
+    integer(c_int) function fact(name, value) result(e)
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: value
+        character(len=1024) :: buffer
+        integer(size_kind) :: n
+        n = len(buffer)
+        e = outcome(c_fact(name // c_null_char, buffer, n, c_null_ptr, 0_size_kind))
+        value = ''
+        if (e == 0) value = buffer(1:n)
+    end function fact
+#endif
+
+    integer(c_int) function host_catch_stop() result(e)
+#ifdef FORTSTD_WEB
+        e = ENOTSUP
+#else
+        type(c_funptr) :: before
+        before = c_signal(SIGTERM, c_funloc(note_stop))
+        e = 0
+        ! SIG_ERR is the address -1
+        if (transfer(before, 0_c_intptr_t) == -1) e = last_error()
+#endif
+    end function host_catch_stop
+
+#ifndef FORTSTD_WEB
+    subroutine note_stop(number) bind(C)
+        !! May run between any two instructions, so it does only what C allows.
+        integer(c_int), value :: number
+        type(c_funptr) :: before
+        stop_asked = 1
+        before = c_signal(number, c_null_funptr)    ! the next one ends the program
+    end subroutine note_stop
+#endif
+
+    logical function host_stop_requested()
+        host_stop_requested = stop_asked /= 0
+    end function host_stop_requested
+
+    integer(c_int) function host_share(from, to, at) result(e)
+        !! Makes the new file `to` from the blocks of an open one, or nothing.
+        integer(int64), intent(in) :: from
+        character(*), intent(in) :: to
+        type(folder_t), intent(in), optional :: at
+#ifdef FORTSTD_LINUX
+        integer(c_long), parameter :: FICLONE = 1074041865_c_long
+        integer(int64) :: target
+        integer(c_int) :: rc
+        e = host_open(to, OPEN_WRITE, MUST_CREATE, int(o'600'), target, at)
+        if (e /= 0) return
+        e = outcome(c_share_blocks(int(target, c_int), FICLONE, int(from, c_int)))
+        rc = host_close(target)
+        if (e /= 0) rc = host_remove(to, .false., at)
+#else
+#ifdef FORTSTD_MACOS
+        integer(c_int), parameter :: OWNER_IS_CALLER = 2
+        e = outcome(c_clone(int(from, c_int), start(at), to // c_null_char, OWNER_IS_CALLER))
+#else
+        e = ENOTSUP
+#endif
+#endif
+    end function host_share
+
+    logical function host_is_own(name, info, alone, at) result(own)
+        character(*), intent(in) :: name
+        type(file_info_t), intent(in) :: info
+        logical, intent(in) :: alone
+        type(folder_t), intent(in), optional :: at
+        own = host_handle_is_own(NO_HANDLE, info, alone)
+    end function host_is_own
+
+    logical function host_handle_is_own(handle, info, alone) result(own)
+        integer(int64), intent(in) :: handle
+        type(file_info_t), intent(in) :: info
+        logical, intent(in) :: alone
+        own = info%owner == iand(int(c_geteuid(), int64), int(z'FFFFFFFF', int64))
+        if (alone) own = own .and. iand(info%permissions, int(o'077')) == 0
+    end function host_handle_is_own
+
+    integer(c_int) function host_open_own(handle) result(e)
+        integer(int64), intent(out) :: handle
+#ifdef FORTSTD_LINUX
+        e = host_open('/proc/self/exe', OPEN_READ, MUST_EXIST, 0, handle)
+#else
+#ifdef FORTSTD_MACOS
+        integer(c_int), parameter :: FILE_IN_MEMORY = 8
+        character(len=:), allocatable :: path
+        type(file_info_t) :: info
+        integer(c_int64_t) :: facts(159), address
+        integer(c_int32_t) :: device(2)
+        integer(c_int) :: rc
+        handle = NO_HANDLE
+        e = host_own_program(path)
+        if (e == 0) e = host_open(path, OPEN_READ, MUST_EXIST, 0, handle)
+        if (e /= 0) return
+        e = host_handle_info(handle, info)
+        ! The system knows which file this procedure was loaded from. In struct
+        ! proc_regionwithpathinfo its device is at byte 96, its number at 104.
+        facts = 0
+        address = transfer(c_funloc(note_stop), address)
+        if (e == 0) then
+            if (c_process_facts(c_getpid(), FILE_IN_MEMORY, address, facts, 1272_c_int) /= 1272) e = ENOENT
+        end if
+        device = transfer(facts(13), device)
+        if (e == 0 .and. (facts(14) /= info%id .or. device(1) /= info%device)) e = ENOENT
+        if (e /= 0) rc = host_close(handle)
+#else
+        handle = NO_HANDLE
+        e = ENOTSUP
+#endif
+#endif
+    end function host_open_own
 
     integer(int64) function host_user_id()
         host_user_id = iand(int(c_getuid(), int64), int(z'FFFFFFFF', int64))

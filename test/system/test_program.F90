@@ -87,6 +87,8 @@ contains
             call test_ended_caller()
             call test_hold()
             call test_replace()
+            call test_caught_stop()
+            call test_exchanged()
             call test_usage()
             call test_dialogue()
             call test_several()
@@ -107,6 +109,7 @@ contains
         type(program_t) :: child
         type(job_t) :: job
         type(file_t) :: lock
+        type(file_info_t) :: info, same
         integer :: k, n, ios
         real(kind(1d0)) :: x
         real, allocatable :: filled(:)
@@ -152,6 +155,29 @@ contains
             call get_argument(3, text)
             read (text, *) k
             call time_sleep(k * SECOND / 1000)
+        case ('until asked')
+            call system_catch_stop(st)
+            write (*, '(l1)') st%ok()
+            flush (output_unit)
+            do while (.not. system_stop_requested())
+                call time_sleep(SECOND / 100)
+            end do
+            write (*, '(a)') 'asked'
+            flush (output_unit)
+            do      ! until it is asked again
+                call time_sleep(SECOND / 100)
+            end do
+        case ('exchanged')
+            ! its file leaves the name and another file takes it
+            call program_own(text, st)
+            call file_copy(text, text // '.other', st)
+            call name_rename(text // '.other', text, st)
+            call file_info(text, info, st)
+            call program_open_own(lock, st)
+            write (*, '(i0)') st%code
+            if (.not. st%ok()) return
+            call file_info(lock, same, st)
+            write (*, '(2(l1,1x))') same%id /= info%id, same%size == info%size
         case ('cores')
             print '(i0)', system_cores()
         case ('busy')
@@ -726,6 +752,57 @@ contains
         call test_assert_equal_str(suite, before // ' as ' // UMLAUT // ' yes' // LF, after, 'and keeps its number')
         call test_assert(suite, file_exists(name) .and. .not. ticks(name), 'what it started has ended')
     end subroutine test_replace
+
+    subroutine test_caught_stop()
+        type(job_t) :: job
+        type(program_t) :: run
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(program_result_t) :: result
+        character(len=:), allocatable :: identity, own
+        if (system_name() == 'windows') return
+        job = self_as('until asked')
+        job%output%kind = STREAM_PIPE
+        call program_start(run, job, st)
+        call process_identity(int(run%handle), identity, st)
+        call process_identity(system_process_id(), own, st)
+        call test_assert(suite, len(identity) > 0 .and. identity /= own, 'two programs, two identities')
+        call queue_open(queue, st)
+        call queue_read(queue, run%output, 1, st)
+        call queue_wait(queue, event, st, 20 * SECOND)
+        call test_assert_equal_str(suite, 'T' // new_line('a'), event%text, 'requests are caught')
+        call program_stop(run, st, politely=.true.)
+        call queue_wait(queue, event, st, 20 * SECOND)
+        call test_assert_equal_str(suite, 'asked' // new_line('a'), event%text, 'the first request is told')
+        call program_stop(run, st, politely=.true.)
+        call queue_wait(queue, event, st, 20 * SECOND)
+        call test_assert(suite, event%kind == EVENT_CLOSED, 'the second one ends the program')
+        call queue_close(queue, st)
+        call program_result(run, result, st, wait=.true.)
+        call process_identity(int(run%handle), identity, st)
+        call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'an ended program has no identity')
+        call program_close(run, st)
+    end subroutine test_caught_stop
+
+    subroutine test_exchanged()
+        !! A program whose name leads to another file by now finds its own file
+        !! or says that it cannot.
+        type(job_t) :: job
+        type(program_result_t) :: result
+        character(len=:), allocatable :: path, output
+        if (system_name() == 'windows') return
+        call program_own(path, st)
+        call file_copy(path, base // '/exchanged', st)
+        job = self_as('exchanged')
+        job%program = base // '/exchanged'
+        call program_run(job, result, st, output=output)
+        if (system_name() == 'linux') then
+            call test_assert_equal_str(suite, '0' // new_line('a') // 'T T' // new_line('a'), output, &
+                'an exchanged program finds its file')
+        else
+            call test_assert_equal_str(suite, '3' // new_line('a'), output, 'an exchanged program is told')
+        end if
+    end subroutine test_exchanged
 
     subroutine test_usage()
         type(job_t) :: job

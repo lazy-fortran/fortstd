@@ -18,7 +18,8 @@ module fortstd_host_none
         host_process_id, host_cores, host_page_size, host_memory, host_can, &
         host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
-        host_is_program
+        host_is_program, host_parent_id, host_process_identity, host_processor, host_catch_stop, &
+        host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own
 
     integer(c_int), parameter :: MISSING = 1
 
@@ -198,6 +199,59 @@ contains
     integer function host_process_id()
         host_process_id = 1
     end function host_process_id
+
+    integer function host_parent_id()
+        host_parent_id = 0
+    end function host_parent_id
+
+    integer(c_int) function host_process_identity(number, identity) result(e)
+        integer, intent(in) :: number
+        character(len=:), allocatable, intent(out) :: identity
+        identity = ''
+        e = MISSING
+    end function host_process_identity
+
+    integer(c_int) function host_processor(text) result(e)
+        character(len=:), allocatable, intent(out) :: text
+        text = ''
+        e = MISSING
+    end function host_processor
+
+    integer(c_int) function host_catch_stop() result(e)
+        e = MISSING
+    end function host_catch_stop
+
+    logical function host_stop_requested()
+        host_stop_requested = .false.
+    end function host_stop_requested
+
+    integer(c_int) function host_share(from, to, at) result(e)
+        integer(int64), intent(in) :: from
+        character(*), intent(in) :: to
+        type(folder_t), intent(in), optional :: at
+        e = MISSING
+    end function host_share
+
+    logical function host_is_own(name, info, alone, at) result(own)
+        character(*), intent(in) :: name
+        type(file_info_t), intent(in) :: info
+        logical, intent(in) :: alone
+        type(folder_t), intent(in), optional :: at
+        own = .false.
+    end function host_is_own
+
+    logical function host_handle_is_own(handle, info, alone) result(own)
+        integer(int64), intent(in) :: handle
+        type(file_info_t), intent(in) :: info
+        logical, intent(in) :: alone
+        own = .false.
+    end function host_handle_is_own
+
+    integer(c_int) function host_open_own(handle) result(e)
+        integer(int64), intent(out) :: handle
+        handle = NO_HANDLE
+        e = MISSING
+    end function host_open_own
 
     integer(int64) function host_user_id()
         host_user_id = 0
