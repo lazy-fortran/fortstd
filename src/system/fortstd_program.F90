@@ -3,7 +3,7 @@ module fortstd_program
     !! use. A queue collects what happens: bytes that were read or written, the
     !! end of a program, a call from another thread. Names of programs, folders
     !! and arguments keep blanks at their end.
-    use iso_c_binding, only: c_int, c_null_char
+    use iso_c_binding, only: c_int, c_char, c_null_char
     use iso_fortran_env, only: int64
     use fortstd_status
     use fortstd_string, only: string_list_t, to_upper
@@ -27,7 +27,7 @@ module fortstd_program
         program_hold, program_let_go, program_replace, pipe_close
     public :: queue_open, queue_close, queue_read, queue_write, queue_program, queue_folder, &
         queue_remove, queue_wait, queue_wake
-    public :: environment_copy, environment_set, program_arguments
+    public :: environment_copy, environment_set, program_arguments, input_read
 
     type :: text_t
         character(len=:), allocatable :: buffer
@@ -475,6 +475,37 @@ contains
             if (queue%ready(k)%tag == tag) queue%ready(k)%kind = EVENT_NONE
         end do
     end subroutine queue_remove
+
+    subroutine input_read(text, ended, status, limit)
+        !! What arrives on this program's standard input, as soon as something
+        !! does. `text` is empty at the end and after `limit` nanoseconds, which a
+        !! console of Windows ignores. A `read` statement for the same input would
+        !! miss bytes.
+        character(len=:), allocatable, intent(out) :: text
+        logical, intent(out) :: ended
+        type(status_t), intent(out) :: status
+        integer(int64), intent(in), optional :: limit
+        character(kind=c_char) :: buffer(65536)
+        integer(int64) :: deadline, rest, got
+        integer(c_int) :: e
+        integer :: k
+        rest = -1
+        if (present(limit)) then
+            rest = max(0_int64, limit)
+            deadline = time_steady() + rest
+        end if
+        do
+            e = own_input(buffer, rest, got)
+            if (e /= 0 .or. got >= 0 .or. rest == 0) exit
+            if (present(limit)) rest = max(0_int64, deadline - time_steady())
+        end do
+        ended = got == 0
+        allocate (character(len=max(0_int64, got)) :: text)
+        do k = 1, len(text)
+            text(k:k) = buffer(k)
+        end do
+        call report(status, e, 'read standard input')
+    end subroutine input_read
 
     subroutine queue_wait(queue, event, status, limit)
         !! The next event. EVENT_NONE comes after `limit` nanoseconds. Without a

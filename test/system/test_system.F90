@@ -25,6 +25,7 @@ program test_system
         call folder_open(top, base, st)
         call test_assert(suite, st%ok(), 'open a folder', message(st))
         call test_handles()
+        call test_occupied()
         call test_memory()
         call test_whole_files()
         call test_folders()
@@ -152,6 +153,33 @@ contains
         call test_assert(suite, file_is_own(name, alone=.true.), 'a private file before')
         call file_close(file, st)
     end function plain_name
+
+    subroutine test_occupied()
+        !! Random bytes, since some disks compress, and then nothing but a size.
+        integer(int64), parameter :: MIB = 1048576
+        character(len=MIB) :: bytes
+        type(file_t) :: file
+        type(file_info_t) :: info
+        call random_bytes(bytes, MIB, st)
+        call file_open(file, 'random', OPEN_READ_WRITE, st, MUST_CREATE, at=top)
+        call file_write_at(file, 0_int64, bytes, MIB, st)
+        call file_sync(file, st)
+        call file_info(file, info, st)
+        if (system_name() == 'web') then
+            call test_assert(suite, st%ok() .and. info%occupied >= 0, 'bytes on the disk')
+        else
+            call test_assert(suite, st%ok() .and. info%occupied >= MIB .and. info%occupied < MIB + MIB / 4, &
+                'bytes on the disk')
+        end if
+        call file_resize(file, 0_int64, st)
+        call file_resize(file, MIB, st)
+        call file_sync(file, st)
+        call file_info(file, info, st)
+        if (system_name() == 'linux') call test_assert(suite, info%size == MIB .and. info%occupied < MIB / 4, &
+            'a file without contents occupies little')
+        call file_close(file, st)
+        call file_remove('random', st, top)
+    end subroutine test_occupied
 
     subroutine test_handles()
         type(file_t) :: file

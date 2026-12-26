@@ -79,6 +79,7 @@ call queue_open(queue, status)
 call queue_read(queue, run%output, OUTPUT, status)     ! OUTPUT and COMPILER are numbers of the caller
 call queue_program(queue, run, COMPILER, status)
 call queue_wait(queue, event, status, limit)           ! event%kind, event%tag, event%text
+call input_read(text, ended, status, limit)             ! bytes from this program's standard input
 ```
 
 A program and its descendants end with `program_close` and with the caller, also if the caller crashes or is killed. Descendants also end with the program itself.

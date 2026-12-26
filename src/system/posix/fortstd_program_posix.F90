@@ -22,6 +22,7 @@ module fortstd_program_posix
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
         jobs_environment, jobs_replace
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
+    public :: own_input
 
     integer, parameter :: READ_END = 1, WRITE_END = 2
     integer(c_int), parameter :: EPERM = 1, ESRCH = 3, EINTR = 4, ECHILD = 10, EINVAL = 22, EPIPE = 32
@@ -725,6 +726,32 @@ contains
         if (e == EAGAIN) e = 0          ! many calls are waiting already
     end function queue_signal
 
+    integer(c_int) function own_input(buffer, limit, got) result(e)
+        !! Bytes from standard input, 0 at its end, -1 if none came within
+        !! `limit` nanoseconds or earlier. A negative limit waits.
+        character(kind=c_char), intent(inout) :: buffer(:)
+        integer(int64), intent(in) :: limit
+        integer(int64), intent(out) :: got
+        type(pollfd_t) :: input(1)
+        integer(c_int) :: rc
+        got = -1
+        input(1)%fd = 0
+        input(1)%events = POLLIN
+        rc = c_poll(input, 1_c_long, milliseconds(limit))
+        if (rc > 0) got = c_read(0_c_int, buffer, size(buffer, kind=c_size_t))
+        e = 0
+        if (rc < 0 .or. (rc > 0 .and. got < 0)) e = last_error()
+        if (e == EINTR) e = 0
+    end function own_input
+
+    pure integer(c_int) function milliseconds(time)
+        !! At least `time` nanoseconds, or -1 to wait without a limit.
+        integer(int64), intent(in) :: time
+        milliseconds = -1
+        if (time >= 0) milliseconds = int(min(time / 1000000 + merge(1, 0, modulo(time, 1000000_int64) > 0), &
+            2147483647_int64), c_int)
+    end function milliseconds
+
     integer(c_int) function queue_take(queue, limit, event) result(e)
         !! One completed operation, EVENT_NONE after `limit` nanoseconds or
         !! earlier. The sources take turns.
@@ -740,8 +767,7 @@ contains
         allocate (fds(0:queue%n))
         fds(0)%fd = int(queue%handle, c_int)
         fds(0)%events = POLLIN
-        wait = int(min((limit + 999999) / 1000000, 2147483647_int64), c_int)
-        if (limit < 0) wait = -1
+        wait = milliseconds(limit)
         do k = 1, queue%n
             fds(k)%fd = int(queue%sources(k)%handle, c_int)
             fds(k)%events = merge(POLLOUT, POLLIN, queue%sources(k)%kind == SOURCE_WRITE)

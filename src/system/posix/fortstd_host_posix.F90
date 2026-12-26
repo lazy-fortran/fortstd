@@ -696,6 +696,7 @@ contains
         end select
         info%permissions = iand(mode, int(o'7777'))
         info%size = st%size
+        info%occupied = 512 * int(st%blocks, int64)
         info%id = st%ino
         info%owner = iand(int(st%uid, int64), int(z'FFFFFFFF', int64))
 #ifdef FORTSTD_LINUX
