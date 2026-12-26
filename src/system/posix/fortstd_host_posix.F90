@@ -15,7 +15,7 @@ module fortstd_host_posix
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
         host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
-        host_error_text, host_temporary_folder
+        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal
 
     integer(c_int), parameter :: EINTR = 4, EEXIST = 17, EINVAL = 22, EIO = 5
     integer(c_int), parameter :: LOCK_SH = 1, LOCK_EX = 2, LOCK_NB = 4, LOCK_UN = 8
@@ -299,6 +299,24 @@ module fortstd_host_posix
             import :: c_int
             integer(c_int) :: pid
         end function c_getpid
+
+        function c_getuid() bind(C, name='getuid') result(uid)
+            import :: c_int
+            integer(c_int) :: uid
+        end function c_getuid
+
+        function c_isatty(fd) bind(C, name='isatty') result(yes)
+            import :: c_int
+            integer(c_int), value :: fd
+            integer(c_int) :: yes
+        end function c_isatty
+
+        function c_realpath(path, buffer) bind(C, name='realpath') result(p)
+            import :: c_char, c_ptr
+            character(kind=c_char), intent(in) :: path(*)
+            character(kind=c_char), intent(inout) :: buffer(*)
+            type(c_ptr) :: p
+        end function c_realpath
 
         function c_sysconf(name) bind(C, name='sysconf') result(value)
             import :: c_int, c_long
@@ -683,18 +701,21 @@ contains
         target = buffer(1:max(got, 0_int64))
     end function host_read_link
 
-    integer(c_int) function host_free_space(folder, bytes) result(e)
+    integer(c_int) function host_free_space(folder, bytes, total) result(e)
         type(folder_t), intent(in) :: folder
-        integer(int64), intent(out) :: bytes
+        integer(int64), intent(out) :: bytes, total
         integer(c_int64_t) :: words(32)
         e = outcome(c_fstatvfs(int(folder%handle, c_int), words))
         bytes = 0
+        total = 0
         if (e /= 0) return
-        ! f_frsize times f_bavail, which has 32 bits on macOS
+        ! f_frsize times f_bavail and f_blocks, which have 32 bits on macOS
 #ifdef FORTSTD_LINUX
         bytes = words(2) * words(5)
+        total = words(2) * words(3)
 #else
         bytes = words(2) * iand(words(4), int(z'FFFFFFFF', int64))
+        total = words(2) * iand(words(3), int(z'FFFFFFFF', int64))
 #endif
     end function host_free_space
 
@@ -736,6 +757,30 @@ contains
     integer function host_process_id()
         host_process_id = c_getpid()
     end function host_process_id
+
+    integer(int64) function host_user_id()
+        host_user_id = iand(int(c_getuid(), int64), int(z'FFFFFFFF', int64))
+    end function host_user_id
+
+    logical function host_is_terminal(stream)
+        integer, intent(in) :: stream
+        host_is_terminal = c_isatty(int(stream, c_int)) == 1
+    end function host_is_terminal
+
+    integer(c_int) function host_resolve(name, whole) result(e)
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: whole
+        character(len=:), allocatable :: path
+        character(len=4097) :: buffer       ! PATH_MAX, which realpath requires
+        path = name // c_null_char
+        e = 0
+        whole = ''
+        if (.not. c_associated(c_realpath(path, buffer))) then
+            e = last_error()
+        else
+            whole = buffer(1:index(buffer, c_null_char) - 1)
+        end if
+    end function host_resolve
 
     integer function host_cores()
         host_cores = max(1, int(c_sysconf(SC_CORES)))
