@@ -59,7 +59,7 @@ foreign handle returns an error instead of crashing.
 
 ## D5: system interface
 
-[SYSTEM.md](SYSTEM.md) describes it. Hosts are Linux, macOS and Windows, the browser reports what it lacks, Logos follows by group:
+[SYSTEM.md](SYSTEM.md) describes it. Hosts are Linux, macOS and Windows, the browser reports what it lacks, FortOS follows by group:
 files, folders, clock and random bytes with its step K3, programs, waiting and limits with K4, network with K5.
 
 - [ ] Types, status codes and abilities. Version for Linux and macOS: files, folders, clock, random bytes.
