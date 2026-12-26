@@ -4,7 +4,7 @@ module fortstd_program_types
     use iso_fortran_env, only: int64
     use iso_c_binding, only: c_ptr, c_null_ptr
     use fortstd_status, only: status_t
-    use fortstd_string, only: string_list_t
+    use fortstd_string, only: string_list_t, string_t
     use fortstd_system_types, only: file_t, folder_t, NO_HANDLE
     implicit none
     private
@@ -14,7 +14,8 @@ module fortstd_program_types
         STREAM_PIPE = 3, STREAM_OUTPUT = 4
 
     integer, parameter, public :: EVENT_NONE = 0, EVENT_DATA = 1, EVENT_CLOSED = 2, &
-        EVENT_WRITTEN = 3, EVENT_ENDED = 4, EVENT_WOKEN = 5
+        EVENT_WRITTEN = 3, EVENT_ENDED = 4, EVENT_WOKEN = 5, EVENT_CHANGED = 6, EVENT_REMOVED = 7, &
+        EVENT_RESCAN = 8
 
     type, public :: stream_t
         integer :: kind = STREAM_NOTHING
@@ -23,7 +24,8 @@ module fortstd_program_types
     end type stream_t
 
     type, public :: job_t
-        !! What a program is started with. It receives nothing else.
+        !! What a program is started with. It receives nothing else, except the
+        !! caller's environment and working folder where the record has none.
         character(len=:), allocatable :: program    ! a path, or a name that is searched in PATH
         type(string_list_t) :: arguments            ! without the program itself
         type(string_list_t), allocatable :: environment ! NAME=value. The caller's, if not allocated
@@ -32,7 +34,7 @@ module fortstd_program_types
         type(stream_t) :: output = stream_t(STREAM_SAME)
         type(stream_t) :: error = stream_t(STREAM_SAME)
         logical :: terminal = .false.               ! may use the caller's terminal, such as an editor
-        logical :: leave_descendants = .false.      ! what it started may outlive it
+        logical :: leave_descendants = .false.      ! what it started may outlive it, if the system allows it
     end type job_t
 
     type, public :: pipe_t
@@ -44,7 +46,7 @@ module fortstd_program_types
         logical :: stopped = .false.            ! did not end by itself
         logical :: timed_out = .false.          ! was stopped because of the limit of `program_run`
         integer(int64) :: cpu_time = 0          ! nanoseconds, with descendants
-        integer(int64) :: peak_memory = 0       ! bytes, of the largest of its processes
+        integer(int64) :: peak_memory = 0       ! bytes, of the largest process or of all, as the system counts
     end type program_result_t
 
     type, public :: program_t
@@ -60,24 +62,82 @@ module fortstd_program_types
     type, public :: event_t
         integer :: kind = EVENT_NONE
         integer :: tag = 0                      ! as given with the source
-        character(len=:), allocatable :: text   ! bytes of EVENT_DATA
+        character(len=:), allocatable :: text   ! bytes of EVENT_DATA, name of what changed
         type(status_t) :: status                ! why a stream closed early
     end type event_t
 
-    integer, parameter, public :: SOURCE_READ = 1, SOURCE_WRITE = 2, SOURCE_PROGRAM = 3
+    integer, parameter, public :: SOURCE_READ = 1, SOURCE_WRITE = 2, SOURCE_PROGRAM = 3, &
+        SOURCE_FOLDER = 4
 
     type, public :: source_t
         integer :: kind = 0, tag = 0
         integer(int64) :: handle = NO_HANDLE
-        character(len=:), allocatable :: text   ! still to be written
+        character(len=:), allocatable :: text   ! still to be written, or half an event
         integer(int64) :: done = 0
-        type(c_ptr) :: operation = c_null_ptr   ! running operation, on Windows
+        type(c_ptr) :: operation = c_null_ptr   ! running operation of the system
+        integer(int64) :: folder = NO_HANDLE    ! that is watched
+        character(len=:), allocatable :: root   ! and its path, on Linux its name in the folder above
+        integer :: above = 0                    ! on Linux the number of that folder
+        type(string_list_t) :: without          ! names in it that are left out
+        type(string_t), allocatable :: covered(:)   ! on Linux the name of each folder below by its number
     end type source_t
 
     type, public :: queue_t
         integer(int64) :: handle = NO_HANDLE, waker = NO_HANDLE
         type(source_t), allocatable :: sources(:), retired(:)
         integer :: n = 0, n_retired = 0, last = 0
+        type(event_t), allocatable :: ready(:)  ! one operation can report many changes
+        integer :: first = 1, n_ready = 0
     end type queue_t
+
+    public :: is_without, queue_report
+
+contains
+
+    pure logical function is_without(list, name)
+        !! Whether the list has `name` or a folder above it.
+        type(string_list_t), intent(in) :: list
+        character(*), intent(in) :: name
+        integer :: k, n
+        is_without = .true.
+        do k = 1, list%n
+            n = len(list%items(k)%s)
+            if (len(name) < n) cycle
+            if (name(1:n) /= list%items(k)%s) cycle
+            if (len(name) == n) return
+            if (name(n + 1:n + 1) == '/') return
+        end do
+        is_without = .false.
+    end function is_without
+
+    subroutine queue_report(queue, index, kind, name)
+        !! Adds a change, unless it repeats the one before.
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: index, kind
+        character(*), intent(in) :: name
+        type(event_t), allocatable :: grown(:)
+        integer :: k
+        if (is_without(queue%sources(index)%without, name)) return
+        if (queue%n_ready >= queue%first) then
+            associate (before => queue%ready(queue%n_ready))
+                if (before%kind == kind .and. before%tag == queue%sources(index)%tag .and. &
+                    len(before%text) == len(name) .and. before%text == name) return
+            end associate
+        end if
+        if (.not. allocated(queue%ready)) allocate (queue%ready(16))
+        if (queue%n_ready == size(queue%ready)) then
+            allocate (grown(2 * queue%n_ready))
+            do k = queue%first, queue%n_ready
+                grown(k)%kind = queue%ready(k)%kind
+                grown(k)%tag = queue%ready(k)%tag
+                call move_alloc(queue%ready(k)%text, grown(k)%text)
+            end do
+            call move_alloc(grown, queue%ready)
+        end if
+        queue%n_ready = queue%n_ready + 1
+        queue%ready(queue%n_ready)%kind = kind
+        queue%ready(queue%n_ready)%tag = queue%sources(index)%tag
+        queue%ready(queue%n_ready)%text = name
+    end subroutine queue_report
 
 end module fortstd_program_types

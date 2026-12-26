@@ -67,7 +67,8 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
 - [x] Users of this part without own code for it: dat, fluff, fo (`fo_fs.c` deleted), fortcov, FortEdit, fortfem, FortFont, fortjam, FortOffice,
       fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fx (cache and temporary folders) and tx.
 - [x] Programs: start, stop, consumption, queue for waiting. Linux, macOS and Windows, the browser reports `unsupported`.
-- [ ] Watching folders and common memory.
+- [x] Watching folders as a source of the queue. Linux, macOS and Windows.
+- [ ] Common memory of two programs.
 - [ ] Confinement and limits on Linux, starter program. Examination of macOS and Windows.
 - [ ] Network and terminal.
 - [ ] Check in the shared CI that no other repository declares system functions or adds C for them, with a list of

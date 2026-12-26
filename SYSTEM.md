@@ -2,8 +2,8 @@
 
 All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
 macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). The module `fortstd_system` contains
-files, folders, clock, random bytes and the search for programs on Linux, macOS, Windows and in the browser. `fortstd_program` starts programs and waits for them and their
-pipes on Linux, macOS and Windows. The other groups are design. The order of work is step D5 of
+files, folders, clock, random bytes and the search for programs on Linux, macOS, Windows and in the browser. `fortstd_program` starts programs and waits for them, their
+pipes and changed folders on Linux, macOS and Windows. The other groups are design. The order of work is step D5 of
 [PLAN.md](PLAN.md).
 
 ```text
@@ -47,7 +47,7 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
 | program | find in `PATH`, start, stop with descendants, result with consumption, run to the end, own arguments and environment in UTF-8. Planned: access and limits |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
-| watching | changes in a folder |
+| watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
 | network | connect, listen, accept, send, receive |
 | time and chance | date, steady clock, random bytes |
@@ -81,6 +81,17 @@ call queue_wait(queue, event, status, limit)           ! event%kind, event%tag, 
 ```
 
 A program and its descendants end with `program_close`, and descendants also end with the program itself unless `leave_descendants` is set.
+On FortOS a start with `leave_descendants` fails without the right for it.
+
+Four rules hold on every system:
+
+- **Reading ahead is limited.** The queue holds at most one block of 64 KiB for each pipe. A program that writes faster waits at its full pipe.
+- **Removed means silent.** After `queue_remove` no event with that tag arrives, also none that was completed before.
+- **Lost changes are reported.** If a system could not remember all changes, `EVENT_RESCAN` asks the caller to list the folder again.
+- **Not given means the caller's.** A missing `access` or `limits` stands for the rights and the remaining budget of the caller, never for none and never for unlimited.
+  A job with `access` and without `environment` is refused, since the environment often holds secrets. `folder` is where names start and gives no right.
+
+`peak_memory` is that of the largest process on Linux, macOS and Windows and that of the whole job on FortOS.
 
 Confinement adds `access` (folder or file: read, write, execute), `limits` (memory, cores, network) and `must_confine` to the record. With `must_confine = .true.`
 a start fails if the system cannot enforce them, otherwise the result lists every restriction that was not enforced.
@@ -140,6 +151,9 @@ test/system/                       one set of tests for all
 - Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, a list of handles on Windows. On Linux fortstd marks its own files, and a file that
   foreign C code opened without the mark is passed on until the starter closes it.
 - The end of a program is a source for `poll` through `pidfd_open` on Linux and one `kqueue` for each program on macOS.
+- Watching: `inotify` tells changes of single folders, so fortstd adds every folder below, and it asks the folder above for the end of the watched one.
+  macOS calls a Fortran procedure on a thread of its own, which writes to a pipe. Its library is loaded while the program runs, since fpm cannot link it on macOS only.
+- The systems cannot tell reliably whether a file is new or has other contents, so both are `EVENT_CHANGED`.
 - Windows measures a program with its descendants through its job object. Wine does not, so consumption is 0 there.
 - `get_command_argument` of gfortran gives the code page of the system on Windows. `program_arguments` gives UTF-8.
 - The error number is read directly after each call, through `__errno_location` on Linux and `__error` on macOS.

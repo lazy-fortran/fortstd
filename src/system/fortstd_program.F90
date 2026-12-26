@@ -19,12 +19,13 @@ module fortstd_program
     private
 
     public :: STREAM_NOTHING, STREAM_SAME, STREAM_FILE, STREAM_PIPE, STREAM_OUTPUT
-    public :: EVENT_NONE, EVENT_DATA, EVENT_CLOSED, EVENT_WRITTEN, EVENT_ENDED, EVENT_WOKEN
+    public :: EVENT_NONE, EVENT_DATA, EVENT_CLOSED, EVENT_WRITTEN, EVENT_ENDED, EVENT_WOKEN, &
+        EVENT_CHANGED, EVENT_REMOVED, EVENT_RESCAN
     public :: stream_t, job_t, pipe_t, program_t, program_result_t, event_t, queue_t
 
     public :: program_start, program_result, program_stop, program_close, program_run, pipe_close
-    public :: queue_open, queue_close, queue_read, queue_write, queue_program, queue_remove, &
-        queue_wait, queue_wake
+    public :: queue_open, queue_close, queue_read, queue_write, queue_program, queue_folder, &
+        queue_remove, queue_wait, queue_wake
     public :: environment_copy, environment_set, program_arguments
 
     type :: text_t
@@ -292,6 +293,8 @@ contains
         queue%handle = NO_HANDLE
         queue%waker = NO_HANDLE
         queue%n = 0
+        queue%first = 1
+        queue%n_ready = 0
     end subroutine queue_close
 
     subroutine add_source(queue, source, action, status)
@@ -319,6 +322,8 @@ contains
 
     subroutine queue_read(queue, pipe, tag, status)
         !! Everything that arrives comes as EVENT_DATA, the end as EVENT_CLOSED.
+        !! At most one block of 64 KiB is read ahead, so a program that writes
+        !! faster than its events are taken waits at its full pipe.
         type(queue_t), intent(inout) :: queue
         type(pipe_t), intent(in) :: pipe
         integer, intent(in) :: tag
@@ -360,14 +365,46 @@ contains
         call add_source(queue, source, 'wait for program', status)
     end subroutine queue_program
 
+    subroutine queue_folder(queue, folder, tag, status, without)
+        !! Changes in the folder and everything below it. EVENT_CHANGED names
+        !! what is new or has other contents, EVENT_REMOVED what is gone, both
+        !! relative to the folder. A folder that was moved in or away may be
+        !! named alone, for all it contains. After EVENT_RESCAN changes were
+        !! lost: list the named folder again, or all if there is no name.
+        !! EVENT_CLOSED comes if the watched folder itself is gone. `without`
+        !! has names in the folder that are left out with their contents, such
+        !! as a folder for build results. Links are not followed. A change may
+        !! come more than once. The folder may be closed after the call.
+        type(queue_t), intent(inout) :: queue
+        type(folder_t), intent(in) :: folder
+        integer, intent(in) :: tag
+        type(status_t), intent(out) :: status
+        type(string_list_t), intent(in), optional :: without
+        type(source_t) :: source
+        if (folder%handle == NO_HANDLE) then
+            status = status_fail(STD_ERR_ARGUMENT, 'watch: the folder is not open')
+            return
+        end if
+        source%kind = SOURCE_FOLDER
+        source%tag = tag
+        source%folder = folder%handle
+        if (allocated(folder%path)) source%root = folder%path
+        if (present(without)) source%without = without
+        call add_source(queue, source, 'watch', status)
+    end subroutine queue_folder
+
     subroutine queue_remove(queue, tag)
         !! Forgets the sources with this tag. Do this before their pipe or
-        !! program is closed, if the queue stays in use.
+        !! program is closed, if the queue stays in use. No event with this tag
+        !! comes afterwards.
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: tag
         integer :: k
         do k = queue%n, 1, -1
             if (queue%sources(k)%tag == tag) call queue_drop(queue, k)
+        end do
+        do k = queue%first, queue%n_ready
+            if (queue%ready(k)%tag == tag) queue%ready(k)%kind = EVENT_NONE
         end do
     end subroutine queue_remove
 
@@ -389,9 +426,13 @@ contains
             rest = max(0_int64, limit)
             deadline = time_steady() + rest
         end if
+        e = 0
         do
+            call take_ready(queue, event)
+            if (event%kind /= EVENT_NONE) exit
             e = queue_take(queue, rest, event)
             if (e /= 0 .or. event%kind /= EVENT_NONE) exit
+            if (queue%n_ready > 0) cycle
             if (present(limit)) then
                 rest = deadline - time_steady()
                 if (rest <= 0) exit
@@ -401,6 +442,23 @@ contains
         if (event%status%system_error /= 0) &
             call report(event%status, int(event%status%system_error, c_int), 'stream')
     end subroutine queue_wait
+
+    subroutine take_ready(queue, event)
+        type(queue_t), intent(inout) :: queue
+        type(event_t), intent(inout) :: event
+        do while (queue%first <= queue%n_ready)
+            associate (next => queue%ready(queue%first))
+                queue%first = queue%first + 1
+                if (next%kind == EVENT_NONE) cycle
+                event%kind = next%kind
+                event%tag = next%tag
+                call move_alloc(next%text, event%text)
+                return
+            end associate
+        end do
+        queue%first = 1
+        queue%n_ready = 0
+    end subroutine take_ready
 
     subroutine queue_wake(queue, status)
         !! Lets `queue_wait` return EVENT_WOKEN. Any thread may call it. Several

@@ -8,8 +8,8 @@ module fortstd_program_windows
     use iso_fortran_env, only: int64
     use fortstd_program_types
     use fortstd_string, only: string_list_t, to_lower, to_upper
-    use fortstd_system_types, only: NO_HANDLE
-    use fortstd_host_windows, only: host_close, wide, narrow
+    use fortstd_system_types, only: NO_HANDLE, file_info_t, folder_t, KIND_FOLDER
+    use fortstd_host_windows, only: host_close, host_info, wide, narrow
     implicit none
     private
 
@@ -29,6 +29,8 @@ module fortstd_program_windows
     integer(c_int), parameter :: JOB_ACCOUNTING = 1, JOB_LIMITS = 9
     integer(DW), parameter :: ERR_ACCESS_DENIED = 5, ERR_INVALID_PARAMETER = 87, ERR_BROKEN_PIPE = 109, &
         ERR_NO_DATA = 232, ERR_NOT_CONNECTED = 233, ERR_ABORTED = 995, ERR_PENDING = 997
+    integer(DW), parameter :: LIST_FOLDER = 1, FOLDER_ITSELF = int(z'2000000', DW), &
+        NAME_SIZE_TIME = 1 + 2 + 8 + 16, ERR_TOO_MANY_CHANGES = 1022
     integer(DW), parameter :: STOPPED_CODE = 137        ! as of a killed program in a shell
     integer(c_intptr_t), parameter :: KEY_WAKE = 1
     integer, parameter :: BLOCK = 65536
@@ -321,6 +323,16 @@ module fortstd_program_windows
             integer(DW), value :: n
             integer(c_int) :: ok
         end function w_write
+
+        function w_read_changes(h, buffer, n, below, what, got, token, callback) &
+                bind(C, name='ReadDirectoryChangesW') result(ok)
+            import :: DW, HND, c_int, c_ptr
+            integer(HND), value :: h
+            type(c_ptr), value :: buffer, got, token, callback
+            integer(DW), value :: n, what
+            integer(c_int), value :: below
+            integer(c_int) :: ok
+        end function w_read_changes
 
         function w_cancel(h, token) bind(C, name='CancelIoEx') result(ok)
             import :: HND, c_int, c_ptr
@@ -762,6 +774,16 @@ contains
         integer(HND) :: port, handle
         e = 0
         port = int(queue%handle, HND)
+        if (queue%sources(index)%kind == SOURCE_FOLDER) then
+            queue%sources(index)%folder = NO_HANDLE
+            handle = w_create_file(wide(queue%sources(index)%root), LIST_FOLDER, SHARE_ALL, &
+                security_t(inherit=0), OPEN_EXISTING, ior(OVERLAPPED, FOLDER_ITSELF), 0_HND)
+            if (handle == INVALID) then
+                e = w_last_error()
+                return
+            end if
+            queue%sources(index)%handle = handle
+        end if
         handle = int(queue%sources(index)%handle, HND)
         if (handle == NO_HANDLE) then
             e = ERR_INVALID_PARAMETER
@@ -783,6 +805,7 @@ contains
         if (e /= 0) then
             deallocate (op)
             queue%sources(index)%operation = c_null_ptr
+            if (queue%sources(index)%kind == SOURCE_FOLDER) call drop_handle(handle)
         end if
     end function queue_add
 
@@ -795,7 +818,10 @@ contains
         integer(int64) :: n, i
         op%position = overlapped_t()
         op%error = 0
-        if (source%kind == SOURCE_READ) then
+        if (source%kind == SOURCE_FOLDER) then
+            ok = w_read_changes(int(source%handle, HND), c_loc(op%buffer), int(BLOCK, DW), 1_c_int, &
+                NAME_SIZE_TIME, c_null_ptr, c_loc(op%position), c_null_ptr)
+        else if (source%kind == SOURCE_READ) then
             ok = w_read(int(source%handle, HND), c_loc(op%buffer), int(BLOCK, DW), c_null_ptr, c_loc(op%position))
         else
             n = min(len(source%text, int64) - source%done, int(BLOCK, int64))
@@ -828,6 +854,7 @@ contains
         type(c_ptr) :: token
         integer(DW) :: bytes, ms, error
         integer(c_intptr_t) :: key
+        integer(HND) :: handle
         integer(c_int) :: ok
         integer :: k, i
         e = 0
@@ -857,6 +884,20 @@ contains
         select case (queue%sources(k)%kind)
         case (SOURCE_PROGRAM)
             event%kind = EVENT_ENDED
+        case (SOURCE_FOLDER)
+            if (error == 0 .or. error == ERR_TOO_MANY_CHANGES) then
+                if (error == 0 .and. bytes > 0) then
+                    call report_changes(queue, k, op%buffer)
+                else
+                    call queue_report(queue, k, EVENT_RESCAN, '')
+                end if
+                call begin(int(queue%handle, HND), queue%sources(k), op)
+                return
+            end if
+            event%kind = EVENT_CLOSED
+            handle = int(queue%sources(k)%handle, HND)
+            call drop_handle(handle)
+            if (error == ERR_ACCESS_DENIED) error = 0       ! the folder was removed
         case (SOURCE_READ)
             if (error == 0) then
                 if (bytes > 0) then
@@ -889,6 +930,45 @@ contains
         call remove(queue, k)
     end function queue_take
 
+    subroutine report_changes(queue, index, buffer)
+        !! A record has the distance to the next, the action, the length of the
+        !! name in bytes and the name.
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: index
+        character(kind=c_char), intent(in) :: buffer(:)
+        integer(DW) :: head(3)
+        integer(WC), allocatable :: letters(:)
+        character(len=:), allocatable :: name
+        type(file_info_t) :: info
+        type(folder_t) :: root
+        integer :: at, k
+        root%path = queue%sources(index)%root
+        at = 0
+        do
+            head = transfer(buffer(at + 1:at + 12), head)
+            allocate (letters(head(3) / 2))
+            letters = transfer(buffer(at + 13:at + 12 + head(3)), letters)
+            call narrow(letters, name)
+            deallocate (letters)
+            do k = 1, len(name)
+                if (name(k:k) == '\') name(k:k) = '/'
+            end do
+            select case (head(2))
+            case (2, 4)
+                call queue_report(queue, index, EVENT_REMOVED, name)
+            case (3)
+                ! a folder counts as modified whenever something in it changes
+                info%kind = 0
+                if (host_info(name, .false., info, root) /= 0) info%kind = 0
+                if (info%kind /= KIND_FOLDER) call queue_report(queue, index, EVENT_CHANGED, name)
+            case default
+                call queue_report(queue, index, EVENT_CHANGED, name)
+            end select
+            if (head(1) == 0) exit
+            at = at + head(1)
+        end do
+    end subroutine report_changes
+
     subroutine remove(queue, index)
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index
@@ -903,6 +983,7 @@ contains
         integer, intent(in) :: index
         type(source_t), allocatable :: grown(:)
         type(operation_t), pointer :: op
+        integer(HND) :: handle
         integer(c_int) :: ok
         call c_f_pointer(queue%sources(index)%operation, op)
         if (op%wait /= 0) then
@@ -915,6 +996,10 @@ contains
             end if
         else
             ok = w_cancel(int(queue%sources(index)%handle, HND), queue%sources(index)%operation)
+            if (queue%sources(index)%kind == SOURCE_FOLDER) then
+                handle = int(queue%sources(index)%handle, HND)
+                call drop_handle(handle)
+            end if
         end if
         if (queue%n_retired == size(queue%retired)) then
             allocate (grown(2 * queue%n_retired + 4))
