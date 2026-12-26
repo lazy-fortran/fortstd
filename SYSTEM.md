@@ -92,8 +92,8 @@ Four rules hold on every system:
 - **Not given means the caller's.** A missing `access` or `limits` stands for the rights and the remaining budget of the caller, never for none and never for unlimited.
   A job with `access` and without `environment` is refused, since the environment often holds secrets. `folder` is where names start and gives no right.
 
-`peak_memory` of the result is that of the largest process on Linux, macOS and Windows and that of the whole job on FortOS. On Linux it is at least that of the caller
-unless `program_usage` was asked while the program ran, which adds up all running processes.
+`peak_memory` of the result is that of the largest process on Linux, macOS and Windows and that of the whole job on FortOS. After `program_usage` was asked while the
+program ran, it adds up its processes. On Linux it is otherwise at least that of the caller.
 
 Confinement adds `access` (folder or file: read, write, execute), `limits` (memory, cores, network) and `must_confine` to the record. With `must_confine = .true.`
 a start fails if the system cannot enforce them, otherwise the result lists every restriction that was not enforced.

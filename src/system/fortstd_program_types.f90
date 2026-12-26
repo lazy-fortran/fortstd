@@ -20,7 +20,7 @@ module fortstd_program_types
     type, public :: stream_t
         integer :: kind = STREAM_NOTHING
         type(file_t) :: file = file_t()         ! for STREAM_FILE, read or written from its start
-        logical :: append = .false.             ! or from its end
+        logical :: append = .false.             ! or always written at its end
     end type stream_t
 
     type, public :: job_t

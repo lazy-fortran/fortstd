@@ -17,20 +17,20 @@ module fortstd_usage_posix
     integer, parameter :: DEEPEST = 64
 #ifdef FORTSTD_LINUX
     integer(int64), parameter :: TICK = 10000000        ! nanoseconds
-    integer(int64), parameter :: MEMORY_UNIT = 1024
 #endif
 #ifdef FORTSTD_MACOS
-    integer(int64), parameter :: MEMORY_UNIT = 1
     integer(c_int), parameter :: RUSAGE_V4 = 4
 #endif
 
     interface
+#ifdef FORTSTD_LINUX
         function c_getrusage(who, usage) bind(C, name='getrusage') result(rc)
             import :: c_int, c_int64_t
             integer(c_int), value :: who
             integer(c_int64_t), intent(inout) :: usage(*)
             integer(c_int) :: rc
         end function c_getrusage
+#endif
 
 #ifdef FORTSTD_MACOS
         function c_children(pid, children, size) bind(C, name='proc_listchildpids') result(n)
@@ -58,11 +58,17 @@ module fortstd_usage_posix
 contains
 
     integer(int64) function own_peak()
+        !! What Linux counts for a started program too. macOS does not.
+#ifdef FORTSTD_LINUX
         integer(c_int64_t) :: usage(32)
         integer(c_int) :: rc
         usage = 0
         rc = c_getrusage(0_c_int, usage)
-        own_peak = usage(5) * MEMORY_UNIT
+        own_peak = usage(5) * 1024
+#endif
+#ifdef FORTSTD_MACOS
+        own_peak = 0
+#endif
     end function own_peak
 
     recursive subroutine usage_add(pid, depth, usage)

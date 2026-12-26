@@ -9,14 +9,14 @@ module fortstd_pipe_posix
     implicit none
     private
 
-    public :: make_pipe, close_fd, keep_from_waiting, keep_private
+    public :: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end
 
     integer(c_int), parameter :: F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, FD_CLOEXEC = 1
 #ifdef FORTSTD_LINUX
-    integer(c_int), parameter :: O_NONBLOCK = 2048
+    integer(c_int), parameter :: O_NONBLOCK = 2048, O_APPEND = 1024
 #endif
 #ifdef FORTSTD_MACOS
-    integer(c_int), parameter :: O_NONBLOCK = 4, F_SETNOSIGPIPE = 73
+    integer(c_int), parameter :: O_NONBLOCK = 4, O_APPEND = 8, F_SETNOSIGPIPE = 73
 #endif
 
     interface
@@ -99,6 +99,13 @@ contains
         integer(c_int) :: rc
         rc = c_control(fd, F_SETFL, ior(c_control(fd, F_GETFL, 0_c_int), O_NONBLOCK))
     end subroutine keep_from_waiting
+
+    subroutine write_at_end(fd)
+        !! Also after others have added to the file.
+        integer(c_int), intent(in) :: fd
+        integer(c_int) :: rc
+        rc = c_control(fd, F_SETFL, ior(c_control(fd, F_GETFL, 0_c_int), O_APPEND))
+    end subroutine write_at_end
 
     subroutine keep_private(fd)
         !! Started programs do not receive it.
