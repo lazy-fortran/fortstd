@@ -64,6 +64,8 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
 
 - [x] Types, status codes and abilities. Linux, macOS, Windows and browser: files, folders, clock, random bytes, search for programs.
       `fortstd_file.c` is deleted.
+- [x] Users of this part without own code for it: dat, fluff, fo (`fo_fs.c` deleted), fortcov, FortEdit, fortfem, FortFont, fortjam, FortOffice,
+      fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fx (cache and temporary folders) and tx.
 - [ ] Programs: start, stop, consumption, queue for waiting, watching folders, common memory. Linux and macOS.
 - [ ] Windows for programs, waiting and watching, from the present code in fx and fo, before fx deletes its C.
 - [ ] Confinement and limits on Linux, starter program. Examination of macOS and Windows.
@@ -75,8 +77,8 @@ Order of the users. Each one deletes its own C in the same change:
 
 | Repository | C lines now | Replaced by |
 |---|---|---|
-| fx | 8,000 | programs, watching, files of the store. The rules of the store become Fortran |
-| fo | 13,000 | programs, waiting, watching, folders. Its process control moves to fx where dat needs it too |
+| fx | 7,300 | programs, watching, files of the store. The rules of the store become Fortran |
+| fo | 12,100 | programs, waiting, watching, folders. Its process control moves to fx where dat needs it too |
 | dat, Forty | none, direct calls | files, programs with access lists |
 | fortweb | none, direct calls | network, waiting, watching, programs without `fork` |
 | fortmcp | 50 | waiting |
