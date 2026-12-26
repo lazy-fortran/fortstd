@@ -29,6 +29,8 @@ program test_system
         call test_folders()
         call test_names()
         call test_links()
+        call test_ownership()
+        call test_copies()
         call test_locks()
         call test_errors()
         call test_programs()
@@ -69,6 +71,7 @@ contains
             call test_assert(suite, st%ok() .and. file_is_program(path), 'own program', message(st))
             call test_assert(suite, index(path, 'test_system') > 0, 'its name', path)
         end if
+        call test_process()
         call system_set_variable('FORTSTD_TEST', 'a b=c', st)
         call get_environment_variable('FORTSTD_TEST', value, n, found)
         call test_assert(suite, st%ok() .and. found == 0 .and. value(1:n) == 'a b=c', 'set variable', message(st))
@@ -81,6 +84,73 @@ contains
         call system_set_variable('A=B', 'c', st)
         call test_assert_equal_int(suite, STD_ERR_ARGUMENT, st%code, 'no variable name')
     end subroutine test_own
+
+    subroutine test_process()
+        type(status_t) :: st
+        type(file_t) :: file
+        type(file_info_t) :: info, named
+        character(len=:), allocatable :: path, first, second
+        if (.not. system_can(CAN_START_PROGRAMS)) return
+        call process_identity(system_process_id(), first, st)
+        call test_assert(suite, st%ok() .and. len(first) > 0, 'identity of this process', message(st))
+        if (system_name() /= 'windows') then
+            call process_identity(system_parent_id(), second, st)
+            call test_assert(suite, st%ok() .and. len(second) > 0 .and. &
+                system_parent_id() /= system_process_id(), 'identity of the parent', message(st))
+        end if
+        call process_identity(system_process_id(), second, st)
+        call test_assert_equal_str(suite, first, second, 'an identity stays')
+        call process_identity(huge(1) - 1, second, st)
+        call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'identity of a missing process')
+        call system_processor(path, st)
+        call test_assert(suite, st%code == STD_ERR_UNSUPPORTED .or. (st%ok() .and. len(path) > 10), &
+            'processor', path)
+        call test_assert(suite, st%ok() .eqv. system_name() /= 'windows', 'where the processor is known')
+        call program_open_own(file, st)
+        call test_assert(suite, st%ok(), 'open the own program', message(st))
+        call file_info(file, info, st)
+        call program_own(path, st)
+        call file_info(path, named, st)
+        call test_assert(suite, info%id == named%id .and. info%size == named%size, 'it is the own program')
+        call file_close(file, st)
+        call test_assert(suite, .not. system_stop_requested(), 'nobody asked to stop')
+    end subroutine test_process
+
+    subroutine test_ownership()
+        type(file_t) :: file
+        type(file_info_t) :: info
+        call file_open(file, 'private', OPEN_WRITE, st, MUST_CREATE, int(o'600'), top)
+        call test_assert(suite, file_is_own(file) .and. file_is_own(file, alone=.true.), 'an open private file')
+        call file_close(file, st)
+        call folder_create('secret', st, top, int(o'700'))
+        call test_assert(suite, st%ok() .and. file_is_own('secret', top, alone=.true.), 'a private folder', &
+            message(st))
+        call file_info('private', info, st, top)
+        call test_assert(suite, info%owner == system_user_id(), 'number of the owner')
+        if (system_can(CAN_SET_PERMISSIONS)) then
+            call file_set_permissions('private', int(o'640'), st, top)
+            call test_assert(suite, file_is_own('private', top) .and. &
+                .not. file_is_own('private', top, alone=.true.), 'an own file that others may read')
+            call test_assert(suite, system_user_id() == 0 .or. .not. file_is_own('/'), 'the folder of another')
+        else
+            call execute_command_line('icacls "' // plain_name() // '" /grant *S-1-1-0:R > NUL')
+            call test_assert(suite, file_is_own('private.txt') .and. &
+                .not. file_is_own('private.txt', alone=.true.), 'an own file that everybody may read')
+            call file_remove('private.txt', st)
+            call test_assert(suite, .not. file_is_own('C:\Windows'), 'the folder of another')
+        end if
+        call test_assert(suite, .not. file_is_own('no such file', top), 'a missing file')
+    end subroutine test_ownership
+
+    function plain_name() result(name)
+        !! A private file whose name the shell of Windows takes.
+        character(len=:), allocatable :: name
+        type(file_t) :: file
+        name = 'private.txt'
+        call file_open(file, name, OPEN_WRITE, st, CREATE_OR_EMPTY, int(o'600'))
+        call test_assert(suite, file_is_own(name, alone=.true.), 'a private file before')
+        call file_close(file, st)
+    end function plain_name
 
     subroutine test_handles()
         type(file_t) :: file
@@ -305,6 +375,7 @@ contains
         call file_write_all('link', 'through', st, top)
         call file_read_all('three', text, st, top)
         call test_assert_equal_str(suite, 'through', text, 'write through a link')
+        call test_itself()
         call folder_create('kept', st, top)
         call file_write_all('kept/file', 'x', st, top)
         call folder_create('tree', st, top)
@@ -313,6 +384,65 @@ contains
         call test_assert(suite, st%ok() .and. .not. folder_exists('tree', top) .and. file_exists('kept/file', top), &
             'removing a tree does not follow links', message(st))
     end subroutine test_links
+
+    subroutine test_itself()
+        !! Opening a name itself and not what a link leads to.
+        type(file_t) :: file
+        type(folder_t) :: folder
+        type(file_info_t) :: info
+        call file_open(file, 'link', OPEN_READ, st, at=top, follow=.false.)
+        call test_assert_equal_int(suite, STD_ERR_ARGUMENT, st%code, 'a link is not opened')
+        call file_open(file, 'link', OPEN_WRITE, st, CREATE_OR_EMPTY, at=top, follow=.false.)
+        call file_info('three', info, st, top)
+        call test_assert(suite, info%size > 0, 'a link does not empty its target')
+        call file_open(file, 'three', OPEN_READ, st, at=top, follow=.false.)
+        call test_assert(suite, st%ok(), 'open a file itself', message(st))
+        call file_close(file, st)
+        call file_open(file, 'itself', OPEN_WRITE, st, CREATE_IF_MISSING, int(o'600'), top, follow=.false.)
+        call test_assert(suite, st%ok() .and. file_exists('itself', top), 'create a file itself', message(st))
+        call file_write_at(file, 0_int64, 'x', 1_int64, st)
+        call file_close(file, st)
+        call file_open(file, 'itself', OPEN_WRITE, st, CREATE_OR_EMPTY, at=top, follow=.false.)
+        call file_info(file, info, st)
+        call test_assert(suite, info%size == 0, 'empty a file itself', message(st))
+        call file_close(file, st)
+        call link_create('nowhere', 'dangling', st, top)
+        call file_open(file, 'dangling', OPEN_WRITE, st, CREATE_IF_MISSING, at=top, follow=.false.)
+        call test_assert(suite, .not. st%ok() .and. .not. file_exists('nowhere', top), &
+            'nothing is created behind a link')
+        call link_create('other', 'folder link', st, top)
+        call folder_open(folder, 'folder link', st, top, follow=.false.)
+        call test_assert_equal_int(suite, STD_ERR_ARGUMENT, st%code, 'a link to a folder is not opened')
+        call folder_open(folder, 'folder link', st, top)
+        call test_assert(suite, st%ok(), 'but followed otherwise', message(st))
+        call folder_close(folder, st)
+        call folder_open(folder, 'other', st, top, follow=.false.)
+        call test_assert(suite, st%ok(), 'open a folder itself', message(st))
+        call folder_close(folder, st)
+    end subroutine test_itself
+
+    subroutine test_copies()
+        !! Changing one of two files that share their blocks must not change the
+        !! other, whether the file system shares them or not.
+        type(file_info_t) :: info
+        type(file_t) :: file
+        character(len=:), allocatable :: text
+        logical :: shared
+        call file_write_all('blocks', repeat('0123456789', 100000), st, top)
+        call file_copy('blocks', 'twin', st, top, top, permissions=int(o'600'), permanent=.true., &
+            share=.true., shared=shared)
+        call test_assert(suite, st%ok(), 'copy with common blocks', message(st))
+        call file_open(file, 'blocks', OPEN_WRITE, st, at=top)
+        call file_write_at(file, 0_int64, 'changed', 7_int64, st)
+        call file_close(file, st)
+        call file_read_all('twin', text, st, top)
+        call test_assert(suite, text == repeat('0123456789', 100000), 'the copy stays as it was')
+        call file_info('twin', info, st, top)
+        if (system_can(CAN_SET_PERMISSIONS)) &
+            call test_assert_equal_int(suite, int(o'600'), info%permissions, 'permissions asked for')
+        call file_copy('blocks', 'twin', st, top, top, shared=shared)
+        call test_assert(suite, st%ok() .and. .not. shared, 'an ordinary copy', message(st))
+    end subroutine test_copies
 
     subroutine test_locks()
         type(file_t) :: first, second

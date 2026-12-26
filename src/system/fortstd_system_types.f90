@@ -33,6 +33,7 @@ module fortstd_system_types
         integer(int64) :: modified = 0          ! nanoseconds since 1970, UTC
         integer(int64) :: changed = 0           ! the same for content or attributes
         integer :: permissions = 0              ! POSIX bits, for example int(o'644')
+        integer(int64) :: owner = 0             ! user number, 0 on Windows
         integer(int64) :: links = 0
         integer(int64) :: device = 0, id = 0    ! together they identify the file
         logical :: hidden = .false.             ! by its attributes, which only Windows has

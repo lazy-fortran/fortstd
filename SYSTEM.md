@@ -42,10 +42,10 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 
 | Group | Operations |
 |---|---|
-| system | name, abilities, number of cores, memory, page size, process and user number |
-| file | open, close, read at position, write at position, make permanent, state, change size, set permissions and time, lock, read whole, replace whole, copy. Planned: map into memory |
+| system | name, abilities, processor, number of cores, memory, page size, user number, number and identity of a process |
+| file | open, close, read at position, write at position, make permanent, state, change size, set permissions and time, lock, ownership, read whole, replace whole, copy, also with common blocks. Planned: map into memory |
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
-| program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, become another program, own arguments and environment in UTF-8. Planned: access and limits |
+| program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, become another program, own file, arguments and environment in UTF-8, notice a request to stop. Planned: access and limits |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
@@ -88,6 +88,12 @@ A descendant that moves to a session of its own and loses its parent, as a syste
 On FortOS a start with `leave_descendants` fails without the right for it.
 
 `program_replace` makes the caller another program with the same number, folder and streams, for example its own new version. Windows cannot do this.
+
+`process_identity` tells whether a number noted earlier still means the same process, since systems reuse numbers. `system_catch_stop` turns the first polite request
+to stop into a question that the program answers in its own time. The second one ends it.
+
+`follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
+Files and folders created with rights for their owner only, such as 600, are closed to all others on Windows too, except the system and administrators.
 
 Four rules hold on every system:
 

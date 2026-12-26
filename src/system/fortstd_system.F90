@@ -19,13 +19,14 @@ module fortstd_system
     public :: file_t, folder_t, file_info_t
 
     public :: system_can, system_cores, system_memory, system_memory_free, system_page_size, system_process_id, &
-        system_user_id, system_is_terminal, system_name, system_set_variable
+        system_parent_id, system_user_id, system_is_terminal, system_name, system_set_variable, &
+        system_processor, system_catch_stop, system_stop_requested, process_identity
     public :: file_open, file_close, file_read_at, file_write_at, file_sync, file_resize, file_lock, &
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
-        file_set_permissions, file_set_modified, file_remove, file_is_program
+        file_set_permissions, file_set_modified, file_remove, file_is_program, file_is_own
     public :: folder_open, folder_close, folder_exists, folder_list, folder_create, folder_remove, &
         folder_remove_tree, folder_sync, folder_free_space, folder_temporary, folder_create_temporary
-    public :: name_rename, name_resolve, link_create, link_read, program_find, program_own
+    public :: name_rename, name_resolve, link_create, link_read, program_find, program_own, program_open_own
     public :: time_now, time_steady, time_sleep
     public :: random_bytes, random_name
 
@@ -33,8 +34,13 @@ module fortstd_system
         module procedure info_of_name, info_of_file
     end interface file_info
 
+    interface file_is_own
+        module procedure name_is_own, open_file_is_own
+    end interface file_is_own
+
     integer, parameter :: ORDINARY_FILE = int(o'666'), ORDINARY_FOLDER = int(o'777')
     integer(int64), parameter :: BLOCK = 65536
+    integer, parameter :: EXCHANGES = 100    ! of a name while it is opened
 
 contains
 
@@ -107,6 +113,47 @@ contains
         system_process_id = host_process_id()
     end function system_process_id
 
+    integer function system_parent_id()
+        !! The program that started this one, 0 on Windows, where it may have
+        !! ended and its number may belong to another.
+        system_parent_id = host_parent_id()
+    end function system_parent_id
+
+    subroutine process_identity(number, identity, status)
+        !! A text that differs between two processes with the same number, one
+        !! after the other. STD_ERR_NOT_FOUND if none runs. An ended one whose
+        !! parent has not asked for the result does not run.
+        integer, intent(in) :: number
+        character(len=:), allocatable, intent(out) :: identity
+        type(status_t), intent(out) :: status
+        identity = ''
+        if (number <= 0) then
+            status = status_fail(STD_ERR_NOT_FOUND, 'identify process: no such number')
+            return
+        end if
+        call report(status, host_process_identity(number, identity), 'identify process')
+    end subroutine process_identity
+
+    subroutine system_processor(text, status)
+        !! Maker, model and abilities of the processor. Code compiled for the
+        !! processor of this computer runs on another with the same text.
+        character(len=:), allocatable, intent(out) :: text
+        type(status_t), intent(out) :: status
+        call report(status, host_processor(text), 'identify processor')
+    end subroutine system_processor
+
+    subroutine system_catch_stop(status)
+        !! From now on the first polite request to stop, as `program_stop` sends
+        !! it, no longer ends this program but is told by
+        !! `system_stop_requested`. The second one ends it. Windows has none.
+        type(status_t), intent(out) :: status
+        call report(status, host_catch_stop(), 'catch requests to stop')
+    end subroutine system_catch_stop
+
+    logical function system_stop_requested()
+        system_stop_requested = host_stop_requested()
+    end function system_stop_requested
+
     integer(int64) function system_user_id()
         !! A number that differs between the users, 0 on systems without one.
         system_user_id = host_user_id()
@@ -120,26 +167,85 @@ contains
 
     ! files
 
-    subroutine file_open(file, name, access, status, creation, permissions, at)
+    subroutine file_open(file, name, access, status, creation, permissions, at, follow)
         !! `access` is OPEN_READ, OPEN_WRITE or OPEN_READ_WRITE. `creation` is
-        !! MUST_EXIST, if not given.
+        !! MUST_EXIST, if not given. With `follow=.false.` a symbolic link in the
+        !! last part of the name is an error, STD_ERR_ARGUMENT.
         type(file_t), intent(out) :: file
         character(*), intent(in) :: name
         integer, intent(in) :: access
         type(status_t), intent(out) :: status
         integer, intent(in), optional :: creation, permissions
         type(folder_t), intent(in), optional :: at
+        logical, intent(in), optional :: follow
         integer :: create, mode
-        integer(c_int) :: e
         if (.not. usable(name, 'open', status)) return
         create = MUST_EXIST
         if (present(creation)) create = creation
         mode = ORDINARY_FILE
         if (present(permissions)) mode = permissions
-        e = host_open(name, access, create, mode, file%handle, at)
+        if (present(follow)) then
+            ! a file that must be new is never reached through a link
+            if (.not. follow .and. create /= MUST_CREATE) then
+                call open_itself(file, name, access, create, mode, status, at)
+                return
+            end if
+        end if
+        call open_any(file, name, access, create, mode, status, at)
+    end subroutine file_open
+
+    subroutine open_any(file, name, access, creation, mode, status, at)
+        type(file_t), intent(inout) :: file
+        character(*), intent(in) :: name
+        integer, intent(in) :: access, creation, mode
+        type(status_t), intent(out) :: status
+        type(folder_t), intent(in), optional :: at
+        integer(c_int) :: e
+        e = host_open(name, access, creation, mode, file%handle, at)
         if (e /= 0) file%handle = NO_HANDLE
         call report(status, e, 'open', name)
-    end subroutine file_open
+    end subroutine open_any
+
+    subroutine open_itself(file, name, access, creation, mode, status, at)
+        !! Whatever is opened must be what the name itself was a moment before.
+        type(file_t), intent(inout) :: file
+        character(*), intent(in) :: name
+        integer, intent(in) :: access, creation, mode
+        type(status_t), intent(out) :: status
+        type(folder_t), intent(in), optional :: at
+        type(file_info_t) :: info, opened
+        type(status_t) :: closing
+        integer :: attempt
+        do attempt = 1, EXCHANGES
+            call info_of_name(name, info, status, at, follow=.false.)
+            if (status%code == STD_ERR_NOT_FOUND .and. creation /= MUST_EXIST) then
+                call open_any(file, name, access, MUST_CREATE, mode, status, at)
+                if (status%code == STD_ERR_EXISTS) cycle
+                return
+            end if
+            if (.not. status%ok()) return
+            if (info%kind == KIND_LINK) then
+                status = status_fail(STD_ERR_ARGUMENT, 'open ' // name // ': is a symbolic link')
+                return
+            end if
+            call open_any(file, name, access, MUST_EXIST, mode, status, at)
+            if (status%code == STD_ERR_NOT_FOUND) cycle
+            if (.not. status%ok()) return
+            call info_of_file(file, opened, status)
+            if (status%ok() .and. same_file(info, opened)) then
+                if (creation == CREATE_OR_EMPTY) call file_resize(file, 0_int64, status)
+                if (status%ok()) return
+            end if
+            call file_close(file, closing)
+            if (.not. status%ok()) return
+        end do
+        status = status_fail(STD_ERR_BUSY, 'open ' // name // ': is exchanged all the time')
+    end subroutine open_itself
+
+    pure logical function same_file(a, b)
+        type(file_info_t), intent(in) :: a, b
+        same_file = a%id == b%id .and. a%device == b%device
+    end function same_file
 
     subroutine file_close(file, status)
         type(file_t), intent(inout) :: file
@@ -398,16 +504,29 @@ contains
         call folder_sync(above, status, at)
     end subroutine sync_parent
 
-    subroutine file_copy(from, to, status, at, to_at)
-        !! Content and permissions. The new file appears only when complete.
+    subroutine file_copy(from, to, status, at, to_at, permissions, permanent, share, shared)
+        !! Content and, if none are given, permissions. The new file appears only
+        !! when complete. With `share` both files use the same blocks of the disk
+        !! until one of them is written, if the file system can do that, and
+        !! `shared` tells whether it did. macOS reports this as a change of `from`
+        !! to those who watch it.
         character(*), intent(in) :: from, to
         type(status_t), intent(out) :: status
         type(folder_t), intent(in), optional :: at, to_at
+        integer, intent(in), optional :: permissions
+        logical, intent(in), optional :: permanent, share
+        logical, intent(out), optional :: shared
         character(len=:), allocatable :: buffer, temporary
         type(file_t) :: source, target
+        logical :: done, syncs
+        integer :: mode
         type(file_info_t) :: info
         type(status_t) :: other
         integer(int64) :: n, got
+        done = .false.
+        syncs = .false.
+        if (present(permanent)) syncs = permanent
+        if (present(shared)) shared = .false.
         call file_open(source, from, OPEN_READ, status, at=at)
         if (.not. status%ok()) return
         call info_of_file(source, info, status)
@@ -416,15 +535,22 @@ contains
         if (status%ok()) call random_name(temporary, status)
         if (status%ok()) then
             temporary = to // '.tmp-' // temporary
-            call file_open(target, temporary, OPEN_WRITE, status, MUST_CREATE, at=to_at)
+            if (present(share)) then
+                if (share) done = host_share(source%handle, temporary, to_at) == 0
+            end if
+            if (done) then
+                call file_open(target, temporary, OPEN_READ, status, at=to_at)
+            else
+                call file_open(target, temporary, OPEN_WRITE, status, MUST_CREATE, int(o'600'), to_at)
+            end if
         end if
         if (.not. status%ok()) then
             call file_close(source, other)
             return
         end if
-        allocate (character(len=16 * BLOCK) :: buffer)
+        allocate (character(len=min(16 * BLOCK, max(BLOCK, info%size + 1))) :: buffer)
         n = 0
-        do
+        do while (.not. done)
             call file_read_at(source, n, buffer, len(buffer, int64), got, status)
             if (.not. status%ok() .or. got == 0) exit
             call file_write_at(target, n, buffer, got, status)
@@ -432,11 +558,19 @@ contains
             n = n + got
         end do
         call file_close(source, other)
+        if (status%ok() .and. syncs) call file_sync(target, status)
         call file_close(target, other)
         if (status%ok()) status = other
-        if (status%ok()) call file_set_permissions(temporary, info%permissions, status, to_at)
+        mode = info%permissions
+        if (present(permissions)) mode = permissions
+        if (status%ok()) call file_set_permissions(temporary, mode, status, to_at)
         if (status%ok()) call name_rename(temporary, to, status, to_at, to_at)
-        if (.not. status%ok()) call file_remove(temporary, other, to_at)
+        if (.not. status%ok()) then
+            call file_remove(temporary, other, to_at)
+            return
+        end if
+        if (present(shared)) shared = done
+        if (syncs) call sync_parent(to, status, to_at)
     end subroutine file_copy
 
     subroutine file_set_permissions(name, permissions, status, at)
@@ -478,12 +612,54 @@ contains
         if (file_is_program) file_is_program = host_is_program(name, at)
     end function file_is_program
 
+    logical function name_is_own(name, at, alone)
+        !! Whether the file or folder belongs to this user. With `alone` also
+        !! whether nobody else may use it, apart from administrators. A symbolic
+        !! link is never the user's own.
+        character(*), intent(in) :: name
+        type(folder_t), intent(in), optional :: at
+        logical, intent(in), optional :: alone
+        type(file_info_t) :: info
+        type(status_t) :: status
+        logical :: only
+        only = .false.
+        if (present(alone)) only = alone
+        call info_of_name(name, info, status, at, follow=.false.)
+        name_is_own = status%ok() .and. info%kind /= KIND_LINK
+        if (name_is_own) name_is_own = host_is_own(name, info, only, at)
+    end function name_is_own
+
+    logical function open_file_is_own(file, alone)
+        type(file_t), intent(in) :: file
+        logical, intent(in), optional :: alone
+        type(file_info_t) :: info
+        type(status_t) :: status
+        logical :: only
+        only = .false.
+        if (present(alone)) only = alone
+        call info_of_file(file, info, status)
+        open_file_is_own = status%ok()
+        if (open_file_is_own) open_file_is_own = host_handle_is_own(file%handle, info, only)
+    end function open_file_is_own
+
     subroutine program_own(path, status)
         !! The file of this program, without symbolic links.
         character(len=:), allocatable, intent(out) :: path
         type(status_t), intent(out) :: status
         call report(status, host_own_program(path), 'own program')
     end subroutine program_own
+
+    subroutine program_open_own(file, status)
+        !! The file that this program runs from, for reading. Its name may lead
+        !! to another file by now. That is found on Linux through the system, and
+        !! elsewhere the status is STD_ERR_NOT_FOUND. Windows keeps the file.
+        type(file_t), intent(out) :: file
+        type(status_t), intent(out) :: status
+        integer(c_int) :: e
+        e = host_open_own(file%handle)
+        if (e /= 0) file%handle = NO_HANDLE
+        call report(status, e, 'open own program')
+    end subroutine program_open_own
 
     subroutine program_find(command, path, status)
         !! The file that a shell would start for `command`: the name itself if it
@@ -539,16 +715,37 @@ contains
 
     ! folders
 
-    subroutine folder_open(folder, name, status, at)
+    subroutine folder_open(folder, name, status, at, follow)
+        !! With `follow=.false.` a symbolic link in the last part of the name is
+        !! an error, STD_ERR_ARGUMENT.
         type(folder_t), intent(out) :: folder
         character(*), intent(in) :: name
         type(status_t), intent(out) :: status
         type(folder_t), intent(in), optional :: at
+        logical, intent(in), optional :: follow
+        type(file_info_t) :: info, opened
+        type(status_t) :: closing
         integer(c_int) :: e
+        logical :: follows
         if (.not. usable(name, 'open folder', status)) return
+        follows = .true.
+        if (present(follow)) follows = follow
+        if (.not. follows) then
+            call info_of_name(name, info, status, at, follow=.false.)
+            if (.not. status%ok()) return
+            if (info%kind == KIND_LINK) then
+                status = status_fail(STD_ERR_ARGUMENT, 'open folder ' // name // ': is a symbolic link')
+                return
+            end if
+        end if
         e = host_open_folder(name, folder, at)
         if (e /= 0) folder%handle = NO_HANDLE
         call report(status, e, 'open folder', name)
+        if (follows .or. .not. status%ok()) return
+        call report(status, host_handle_info(folder%handle, opened), 'look at', name)
+        if (status%ok() .and. .not. same_file(info, opened)) &
+            status = status_fail(STD_ERR_BUSY, 'open folder ' // name // ': was exchanged meanwhile')
+        if (.not. status%ok()) call folder_close(folder, closing)
     end subroutine folder_open
 
     subroutine folder_close(folder, status)
@@ -676,7 +873,7 @@ contains
         call folder_open(folder, name, status, at)
         if (.not. status%ok()) return
         call report(status, host_handle_info(folder%handle, opened), 'look at', name)
-        if (status%ok() .and. (opened%id /= info%id .or. opened%device /= info%device)) &
+        if (status%ok() .and. .not. same_file(opened, info)) &
             status = status_fail(STD_ERR_BUSY, 'remove ' // name // ': was exchanged meanwhile')
         if (.not. status%ok()) then
             call folder_close(folder, other)

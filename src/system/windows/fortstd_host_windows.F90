@@ -18,12 +18,14 @@ module fortstd_host_windows
         host_process_id, host_cores, host_page_size, host_memory, host_can, &
         host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
-        host_is_program, wide, narrow
+        host_is_program, host_parent_id, host_process_identity, host_processor, host_catch_stop, &
+        host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, wide, narrow
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
     integer(HND), parameter :: INVALID = -1
     integer(DW), parameter :: GENERIC_READ = -2147483647_DW - 1_DW, GENERIC_WRITE = int(z'40000000', DW)
-    integer(DW), parameter :: WRITE_ATTRIBUTES = 256, READ_ATTRIBUTES = 128
+    integer(DW), parameter :: WRITE_ATTRIBUTES = 256, READ_ATTRIBUTES = 128, &
+        READ_SECURITY = int(z'20000', DW)
     integer(DW), parameter :: SHARE_ALL = 7
     integer(DW), parameter :: BACKUP_SEMANTICS = int(z'2000000', DW), &
         OPEN_REPARSE_POINT = int(z'200000', DW)
@@ -361,6 +363,100 @@ module fortstd_host_windows
             integer(c_int) :: e
         end function c_putenv
 
+        function w_open_process(rights, inherit, number) bind(C, name='OpenProcess') result(h)
+            import :: DW, HND, c_int
+            integer(DW), value :: rights, number
+            integer(c_int), value :: inherit
+            integer(HND) :: h
+        end function w_open_process
+
+        function w_wait(h, time) bind(C, name='WaitForSingleObject') result(outcome)
+            import :: DW, HND
+            integer(HND), value :: h
+            integer(DW), value :: time
+            integer(DW) :: outcome
+        end function w_wait
+
+        function w_times(process, created, ended, system, user) bind(C, name='GetProcessTimes') result(ok)
+            import :: HND, c_int, c_int64_t
+            integer(HND), value :: process
+            integer(c_int64_t), intent(out) :: created, ended, system, user
+            integer(c_int) :: ok
+        end function w_times
+
+        function w_open_token(process, rights, token) bind(C, name='OpenProcessToken') result(ok)
+            import :: DW, HND, c_int
+            integer(HND), value :: process
+            integer(DW), value :: rights
+            integer(HND), intent(out) :: token
+            integer(c_int) :: ok
+        end function w_open_token
+
+        function w_token_facts(token, class, facts, size, got) bind(C, name='GetTokenInformation') result(ok)
+            import :: DW, HND, c_int, c_intptr_t
+            integer(HND), value :: token
+            integer(c_int), value :: class
+            integer(c_intptr_t), intent(inout), target :: facts(*)
+            integer(DW), value :: size
+            integer(DW), intent(out) :: got
+            integer(c_int) :: ok
+        end function w_token_facts
+
+        function w_security(h, kind, parts, owner, group, access, audit, all) &
+                bind(C, name='GetSecurityInfo') result(e)
+            import :: DW, HND, c_int, c_ptr, c_intptr_t
+            integer(HND), value :: h
+            integer(c_int), value :: kind
+            integer(DW), value :: parts
+            integer(c_intptr_t), intent(inout) :: owner, access, all
+            type(c_ptr), value :: group, audit
+            integer(DW) :: e
+        end function w_security
+
+        function w_same_user(a, b) bind(C, name='EqualSid') result(yes)
+            import :: c_int, c_intptr_t
+            integer(c_intptr_t), value :: a, b
+            integer(c_int) :: yes
+        end function w_same_user
+
+        function w_is_known_user(a, which) bind(C, name='IsWellKnownSid') result(yes)
+            import :: c_int, c_intptr_t
+            integer(c_intptr_t), value :: a
+            integer(c_int), value :: which
+            integer(c_int) :: yes
+        end function w_is_known_user
+
+        function w_access_entry(list, number, entry) bind(C, name='GetAce') result(ok)
+            import :: DW, c_int, c_ptr, c_intptr_t
+            integer(c_intptr_t), value :: list
+            integer(DW), value :: number
+            type(c_ptr), intent(out) :: entry
+            integer(c_int) :: ok
+        end function w_access_entry
+
+        function w_user_text(user, text) bind(C, name='ConvertSidToStringSidW') result(ok)
+            import :: c_int, c_ptr, c_intptr_t
+            integer(c_intptr_t), value :: user
+            type(c_ptr), intent(out) :: text
+            integer(c_int) :: ok
+        end function w_user_text
+
+        function w_security_of(text, revision, security, size) &
+                bind(C, name='ConvertStringSecurityDescriptorToSecurityDescriptorW') result(ok)
+            import :: DW, WC, c_int, c_ptr, c_intptr_t
+            integer(WC), intent(in) :: text(*)
+            integer(DW), value :: revision
+            integer(c_intptr_t), intent(out) :: security
+            type(c_ptr), value :: size
+            integer(c_int) :: ok
+        end function w_security_of
+
+        function w_free(memory) bind(C, name='LocalFree') result(left)
+            import :: c_intptr_t
+            integer(c_intptr_t), value :: memory
+            integer(c_intptr_t) :: left
+        end function w_free
+
         function w_message(flags, source, number, language, text, size, arguments) &
                 bind(C, name='FormatMessageW') result(n)
             import :: DW, WC, c_ptr
@@ -459,6 +555,8 @@ contains
         type(folder_t), intent(in), optional :: at
         integer(WC), allocatable :: path(:)
         integer(DW) :: rights, how, flags
+        integer(c_intptr_t), target :: security(3)
+        type(c_ptr) :: who
         path = full_name(name, at)
         rights = 0
         if (iand(access, OPEN_READ) /= 0) rights = ior(rights, GENERIC_READ)
@@ -471,9 +569,16 @@ contains
         end select
         flags = ATTR_NORMAL
         if (creation /= MUST_EXIST .and. iand(permissions, int(o'222')) == 0) flags = ATTR_READONLY
-        handle = w_create_file(path, rights, SHARE_ALL, c_null_ptr, how, flags, 0_HND)
+        who = c_null_ptr
         e = 0
+        if (creation /= MUST_EXIST .and. iand(permissions, int(o'077')) == 0) then
+            e = only_user('', security)
+            if (e /= 0) return
+            who = c_loc(security)
+        end if
+        handle = w_create_file(path, rights, SHARE_ALL, who, how, flags, 0_HND)
         if (handle == INVALID) e = w_last_error()
+        if (c_associated(who)) security(2) = w_free(security(2))
     end function host_open
 
     integer(c_int) function host_close(handle) result(e)
@@ -686,9 +791,59 @@ contains
         integer, intent(in) :: permissions
         type(folder_t), intent(in), optional :: at
         integer(WC), allocatable :: path(:)
+        integer(c_intptr_t), target :: security(3)
         path = full_name(name, at)
-        e = outcome(w_create_folder(path, c_null_ptr))
+        if (iand(permissions, int(o'077')) /= 0) then
+            e = outcome(w_create_folder(path, c_null_ptr))
+            return
+        end if
+        e = only_user('OICI', security)     ! files and folders below inherit it
+        if (e /= 0) return
+        e = outcome(w_create_folder(path, c_loc(security)))
+        security(2) = w_free(security(2))
     end function host_create_folder
+
+    integer(c_int) function only_user(inherit, security) result(e)
+        !! SECURITY_ATTRIBUTES for something that belongs to this user and that
+        !! nobody else but the system and administrators may use.
+        character(*), intent(in) :: inherit
+        integer(c_intptr_t), intent(out) :: security(3)
+        integer(c_intptr_t) :: facts(64), left
+        type(c_ptr) :: text
+        integer(WC), pointer :: letters(:)
+        character(len=:), allocatable :: user, allow
+        integer :: n
+        security = 0
+        e = this_user(facts)
+        if (e == 0) e = outcome(w_user_text(facts(1), text))
+        if (e /= 0) return
+        call c_f_pointer(text, letters, [200])
+        n = 0
+        do while (letters(n + 1) /= 0)
+            n = n + 1
+        end do
+        call narrow(letters(1:n), user)
+        left = w_free(transfer(text, left))
+        allow = '(A;' // inherit // ';FA;;;'
+        e = outcome(w_security_of(wide('O:' // user // 'D:P' // allow // user // ')' // allow // 'SY)' // &
+            allow // 'BA)'), 1_DW, security(2), c_null_ptr))
+        security(1) = 24
+    end function only_user
+
+    integer(c_int) function this_user(facts) result(e)
+        !! The first word is then the address of the user's identifier, which
+        !! stands in the others.
+        integer(c_intptr_t), intent(inout) :: facts(64)
+        integer(DW), parameter :: QUERY = 8
+        integer(HND) :: token
+        integer(DW) :: got
+        integer(c_int) :: ok
+        facts = 0
+        e = outcome(w_open_token(-1_HND, QUERY, token))
+        if (e /= 0) return
+        e = outcome(w_token_facts(token, 1_c_int, facts, 512_DW, got))
+        ok = w_close(token)
+    end function this_user
 
     integer(c_int) function host_list(folder, names, kinds) result(e)
         type(folder_t), intent(in) :: folder
@@ -879,6 +1034,121 @@ contains
     integer function host_process_id()
         host_process_id = w_process_id()
     end function host_process_id
+
+    integer function host_parent_id()
+        host_parent_id = 0
+    end function host_parent_id
+
+    integer(c_int) function host_process_identity(number, identity) result(e)
+        integer, intent(in) :: number
+        character(len=:), allocatable, intent(out) :: identity
+        integer(DW), parameter :: QUERY_AND_WAIT = int(z'101000', DW), STILL_RUNS = 258
+        integer(c_int64_t) :: created, ended, system, user
+        integer(HND) :: h
+        integer(c_int) :: ok
+        character(len=20) :: digits
+        identity = ''
+        h = w_open_process(QUERY_AND_WAIT, 0_c_int, int(number, DW))
+        if (h == 0) then
+            e = w_last_error()
+            if (e == ERR_INVALID_PARAMETER) e = ERR_FILE_NOT_FOUND
+            return
+        end if
+        ! the number stays as long as anyone holds the ended process
+        e = ERR_FILE_NOT_FOUND
+        if (w_wait(h, 0_DW) == STILL_RUNS) then
+            e = outcome(w_times(h, created, ended, system, user))
+            write (digits, '(i0)') created
+            if (e == 0) identity = trim(digits)
+        end if
+        ok = w_close(h)
+    end function host_process_identity
+
+    integer(c_int) function host_processor(text) result(e)
+        character(len=:), allocatable, intent(out) :: text
+        text = ''
+        e = ERR_NOT_SUPPORTED
+    end function host_processor
+
+    integer(c_int) function host_catch_stop() result(e)
+        e = ERR_NOT_SUPPORTED
+    end function host_catch_stop
+
+    logical function host_stop_requested()
+        host_stop_requested = .false.
+    end function host_stop_requested
+
+    integer(c_int) function host_share(from, to, at) result(e)
+        integer(int64), intent(in) :: from
+        character(*), intent(in) :: to
+        type(folder_t), intent(in), optional :: at
+        e = ERR_NOT_SUPPORTED
+    end function host_share
+
+    logical function host_is_own(name, info, alone, at) result(own)
+        character(*), intent(in) :: name
+        type(file_info_t), intent(in) :: info
+        logical, intent(in) :: alone
+        type(folder_t), intent(in), optional :: at
+        integer(HND) :: h
+        integer(c_int) :: ok
+        own = .false.
+        if (open_attributes(name, .false., ior(READ_ATTRIBUTES, READ_SECURITY), h, at) /= 0) return
+        own = host_handle_is_own(int(h, int64), info, alone)
+        ok = w_close(h)
+    end function host_is_own
+
+    logical function host_handle_is_own(handle, info, alone) result(own)
+        integer(int64), intent(in) :: handle
+        type(file_info_t), intent(in) :: info
+        logical, intent(in) :: alone
+        integer(c_int), parameter :: FILE = 1
+        integer(DW), parameter :: OWNER_AND_ACCESS = 5
+        integer(c_intptr_t) :: facts(64), owner, access, all
+        owner = 0
+        access = 0
+        all = 0
+        own = .false.
+        if (this_user(facts) /= 0) return
+        if (w_security(int(handle, HND), FILE, OWNER_AND_ACCESS, owner, c_null_ptr, access, c_null_ptr, all) &
+            /= 0) return
+        if (owner /= 0) own = w_same_user(owner, facts(1)) /= 0
+        if (own .and. alone) own = nobody_else(access, facts(1))
+        all = w_free(all)
+    end function host_handle_is_own
+
+    logical function nobody_else(access, user) result(alone)
+        !! Whether a list of rights allows only this user, the system and
+        !! administrators anything. Without a list everybody may do everything.
+        integer(c_intptr_t), intent(in) :: access, user
+        integer(c_int), parameter :: SYSTEM = 22, ADMINISTRATORS = 26
+        integer(c_int8_t), pointer :: bytes(:)
+        type(c_ptr) :: entry
+        integer(c_intptr_t) :: who
+        integer(DW) :: k
+        alone = .false.
+        if (access == 0) return
+        k = 0
+        do while (w_access_entry(access, k, entry) /= 0)
+            k = k + 1
+            call c_f_pointer(entry, bytes, [8])
+            if (bytes(1) == 1) cycle            ! denies
+            if (bytes(1) /= 0) return           ! neither denies nor allows
+            who = transfer(entry, who) + 8
+            if (w_same_user(who, user) == 0 .and. w_is_known_user(who, SYSTEM) == 0 .and. &
+                w_is_known_user(who, ADMINISTRATORS) == 0) return
+        end do
+        alone = .true.
+    end function nobody_else
+
+    integer(c_int) function host_open_own(handle) result(e)
+        !! Windows does not let anyone replace the file of a running program.
+        integer(int64), intent(out) :: handle
+        character(len=:), allocatable :: path
+        handle = NO_HANDLE
+        e = host_own_program(path)
+        if (e == 0) e = host_open(path, OPEN_READ, MUST_EXIST, 0, handle)
+    end function host_open_own
 
     integer(int64) function host_user_id()
         !! Windows names users by longer identifiers.
