@@ -222,8 +222,17 @@ contains
     end subroutine test_names
 
     subroutine test_programs()
-        character(len=:), allocatable :: path
+        character(len=:), allocatable :: path, text
+        type(file_info_t) :: info
+        integer(int64) :: device
         call test_assert(suite, .not. file_is_program(base), 'a folder is no program')
+        if (system_name() == 'linux') then
+            call execute_command_line("stat -c %d '" // base // "' > '" // base // "/device'")
+            call file_read_all('device', text, st, top)
+            read (text, *) device
+            call file_info(base, info, st)
+            call test_assert(suite, info%device == device, 'device number as in C programs', text)
+        end if
         call file_write_all('script', '#!/bin/sh', st, top, permissions=int(o'644'))
         call test_assert(suite, .not. file_is_program('script', top), 'a text is no program')
         if (system_can(CAN_SET_PERMISSIONS)) then
