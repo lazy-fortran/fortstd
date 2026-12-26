@@ -63,6 +63,7 @@ module fortstd_program_types
         integer :: kind = EVENT_NONE
         integer :: tag = 0                      ! as given with the source
         character(len=:), allocatable :: text   ! bytes of EVENT_DATA, name of what changed
+        integer :: entry = 0                    ! KIND_... of what changed, 0 if the system does not say
         type(status_t) :: status                ! why a stream closed early
     end type event_t
 
@@ -130,12 +131,12 @@ contains
         is_without = .false.
     end function is_without
 
-    subroutine queue_report(queue, index, kind, name, error)
+    subroutine queue_report(queue, index, kind, name, entry, error)
         !! Adds a change, unless it repeats the one before.
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index, kind
         character(*), intent(in) :: name
-        integer, intent(in), optional :: error
+        integer, intent(in), optional :: entry, error
         type(event_t), allocatable :: grown(:)
         integer :: k
         if (is_without(queue%sources(index)%without, name)) return
@@ -151,6 +152,7 @@ contains
             do k = queue%first, queue%n_ready
                 grown(k)%kind = queue%ready(k)%kind
                 grown(k)%tag = queue%ready(k)%tag
+                grown(k)%entry = queue%ready(k)%entry
                 grown(k)%status%system_error = queue%ready(k)%status%system_error
                 call move_alloc(queue%ready(k)%text, grown(k)%text)
             end do
@@ -160,6 +162,8 @@ contains
         queue%ready(queue%n_ready)%kind = kind
         queue%ready(queue%n_ready)%tag = queue%sources(index)%tag
         queue%ready(queue%n_ready)%text = name
+        queue%ready(queue%n_ready)%entry = 0
+        if (present(entry)) queue%ready(queue%n_ready)%entry = entry
         queue%ready(queue%n_ready)%status%system_error = 0
         if (present(error)) queue%ready(queue%n_ready)%status%system_error = error
     end subroutine queue_report

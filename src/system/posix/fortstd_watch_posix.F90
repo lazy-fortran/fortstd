@@ -48,7 +48,7 @@ module fortstd_watch_posix
 #endif
 #ifdef FORTSTD_MACOS
     integer(c_int32_t), parameter :: LOST = 1 + 2 + 4 + 8, ROOT_CHANGED = 32, MOUNTED = 64 + 128, &
-        ITEM_CHANGED = 256 + 512 + 2048 + 4096
+        ITEM_CHANGED = 256 + 512 + 2048 + 4096, IS_FILE = 65536, IS_FOLDER = 131072
     integer(c_int32_t), parameter :: STREAM_FLAGS = 2 + 4 + 16  ! first event at once, root, single files
     integer(c_int64_t), parameter :: SINCE_NOW = -1
     real(c_double), parameter :: LATENCY = 0.05_c_double        ! seconds in which events are collected
@@ -199,7 +199,7 @@ contains
         queue%sources(index)%folder = own%handle
         queue%sources(index)%handle = queue%watcher
         call look_above(queue, index)
-        e = cover(queue, index, '')
+        e = cover(queue, index, '', .false.)
         if (e /= 0) call watch_end(queue, index)
     end function watch_begin
 
@@ -307,13 +307,13 @@ contains
         queue%unused = k
     end subroutine leave
 
-    recursive integer(c_int) function cover(queue, index, name, found) result(e)
-        !! Adds a folder with those below, and gives what is in it already. A
+    recursive integer(c_int) function cover(queue, index, name, tell) result(e)
+        !! Adds a folder with those below, and tells what is in it already. A
         !! folder that is gone or closed to us is no error, except the first.
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index
         character(*), intent(in) :: name
-        type(string_list_t), intent(inout), optional :: found
+        logical, intent(in) :: tell
         type(string_list_t) :: names
         type(folder_t) :: root, folder
         character(len=:), allocatable :: below
@@ -341,8 +341,8 @@ contains
         do k = 1, names%n
             below = merge_name(names%items(k)%s, name)
             if (is_without(queue%sources(index)%without, below)) cycle
-            if (present(found)) call found%push(below)
-            if (kinds(k) == KIND_FOLDER) e = cover(queue, index, below, found)
+            if (tell) call queue_report(queue, index, EVENT_CHANGED, below, entry=kinds(k))
+            if (kinds(k) == KIND_FOLDER) e = cover(queue, index, below, tell)
             if (e /= 0) return
         end do
     end function cover
@@ -412,7 +412,7 @@ contains
             do i = 1, queue%n
                 if (queue%sources(i)%kind /= SOURCE_FOLDER .or. queue%sources(i)%gone) cycle
                 call queue_report(queue, i, EVENT_RESCAN, '')
-                call fail_with(i, cover(queue, i, ''))
+                call fail_with(i, cover(queue, i, '', .false.))
             end do
         end subroutine look_again
 
@@ -448,10 +448,8 @@ contains
         subroutine one(entry, mask)
             type(watched_t), intent(in), value :: entry
             integer(c_int32_t), intent(in) :: mask
-            type(string_list_t) :: found
             character(len=:), allocatable :: whole
-            integer(c_int) :: e
-            integer :: i, j
+            integer :: i, kind
             logical :: removed
             if (entry%number /= record(1)) return       ! left because of the entry before
             do i = 1, queue%n
@@ -467,18 +465,15 @@ contains
             end if
             whole = merge_name(name, entry%name)
             if (is_without(queue%sources(i)%without, whole)) return
+            kind = merge(KIND_FOLDER, KIND_FILE, iand(mask, IN_ISDIR) /= 0)
             if (removed) then
                 if (iand(mask, IN_ISDIR) /= 0) call uncover(queue, entry%id, whole)
-                call queue_report(queue, i, EVENT_REMOVED, whole)
+                call queue_report(queue, i, EVENT_REMOVED, whole, entry=kind)
                 return
             end if
-            call queue_report(queue, i, EVENT_CHANGED, whole)
+            call queue_report(queue, i, EVENT_CHANGED, whole, entry=kind)
             if (iand(mask, IN_ISDIR) == 0 .or. .not. queue%sources(i)%below) return
-            e = cover(queue, i, whole, found)
-            do j = 1, found%n
-                call queue_report(queue, i, EVENT_CHANGED, found%items(j)%s)
-            end do
-            call fail_with(i, e)
+            call fail_with(i, cover(queue, i, whole, .true.))
         end subroutine one
     end subroutine watch_take
 
@@ -672,7 +667,7 @@ contains
             character(*), intent(in) :: path
             character(len=:), allocatable :: name
             type(file_info_t) :: info
-            integer :: n_root, last
+            integer :: n_root, last, kind
             n_root = len(queue%sources(index)%root)
             if (iand(flags, ROOT_CHANGED) /= 0) then
                 queue%sources(index)%gone = host_info(queue%sources(index)%root, .false., info) /= 0
@@ -693,9 +688,12 @@ contains
             else if (iand(flags, ITEM_CHANGED) /= 0 .and. name /= '') then
                 ! Flags of several events come together, so look what is true now.
                 if (host_info(path(1:last), .false., info) == 0) then
-                    call queue_report(queue, index, EVENT_CHANGED, name)
+                    call queue_report(queue, index, EVENT_CHANGED, name, entry=info%kind)
                 else
-                    call queue_report(queue, index, EVENT_REMOVED, name)
+                    kind = 0
+                    if (iand(flags, IS_FILE) /= 0) kind = KIND_FILE
+                    if (iand(flags, IS_FOLDER) /= 0) kind = KIND_FOLDER
+                    call queue_report(queue, index, EVENT_REMOVED, name, entry=kind)
                 end if
             end if
         end subroutine one

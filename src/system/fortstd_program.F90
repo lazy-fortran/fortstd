@@ -371,7 +371,7 @@ contains
         !! Changes in the folder and everything below it, with `below=.false.`
         !! only in the folder itself. EVENT_CHANGED names
         !! what is new or has other contents, EVENT_REMOVED what is gone, both
-        !! relative to the folder. A folder that was moved in or away may be
+        !! relative to the folder, and `event%entry` its kind. A folder that was moved in or away may be
         !! named alone, for all it contains. After EVENT_RESCAN changes were
         !! lost: list the named folder again, or all if there is no name.
         !! EVENT_CLOSED comes if the watched folder itself is gone. `without`
@@ -458,6 +458,7 @@ contains
                 event%kind = next%kind
                 event%tag = next%tag
                 call move_alloc(next%text, event%text)
+                event%entry = next%entry
                 event%status%system_error = next%status%system_error
                 return
             end associate
