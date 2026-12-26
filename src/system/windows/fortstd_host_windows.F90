@@ -732,6 +732,10 @@ contains
         type(basic_info_t) :: basic
         e = outcome(w_handle_info(int(handle, HND), st))
         if (e /= 0) return
+        ! FILE_STANDARD_INFO starts with the bytes on the disk
+        e = outcome(w_basic_info(int(handle, HND), 1_c_int, basic, 40_DW))
+        if (e /= 0) return
+        info%occupied = basic%created
         e = outcome(w_basic_info(int(handle, HND), 0_c_int, basic, 40_DW))
         if (e /= 0) return
         info%kind = KIND_FILE

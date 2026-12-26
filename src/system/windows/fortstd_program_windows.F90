@@ -16,6 +16,7 @@ module fortstd_program_windows
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
         jobs_environment, jobs_replace, jobs_arguments
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
+    public :: own_input
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
     integer(HND), parameter :: INVALID = -1, THIS_PROCESS = -1
@@ -318,6 +319,21 @@ module fortstd_program_windows
             type(c_ptr), value :: token
             integer(c_int) :: ok
         end function w_post
+
+        function w_file_type(h) bind(C, name='GetFileType') result(kind)
+            import :: DW, HND
+            integer(HND), value :: h
+            integer(DW) :: kind
+        end function w_file_type
+
+        function w_peek(h, buffer, n, got, available, left) bind(C, name='PeekNamedPipe') result(ok)
+            import :: DW, HND, c_int, c_ptr
+            integer(HND), value :: h
+            type(c_ptr), value :: buffer, got, left
+            integer(DW), value :: n
+            integer(DW), intent(out) :: available
+            integer(c_int) :: ok
+        end function w_peek
 
         function w_read(h, buffer, n, got, token) bind(C, name='ReadFile') result(ok)
             import :: DW, HND, c_int, c_ptr
@@ -890,6 +906,32 @@ contains
             ok = w_post(port, 0_DW, 0_c_intptr_t, c_loc(op%position))
         end if
     end subroutine begin
+
+    integer(c_int) function own_input(buffer, limit, got) result(e)
+        !! Bytes from standard input, 0 at its end, -1 if a pipe has none now.
+        !! Files and consoles make the caller wait.
+        character(kind=c_char), intent(inout), target, contiguous :: buffer(:)
+        integer(int64), intent(in) :: limit
+        integer(int64), intent(out) :: got
+        integer(DW), parameter :: PIPE = 3
+        integer(HND) :: h
+        integer(DW), target :: count
+        integer(DW) :: available
+        got = -1
+        count = 0
+        h = w_standard_handle(-10_DW)
+        e = 0
+        if (w_file_type(h) == PIPE) then
+            e = outcome(w_peek(h, c_null_ptr, 0_DW, c_null_ptr, available, c_null_ptr))
+            if (e == 0 .and. available == 0) then
+                if (limit /= 0) call w_sleep(1_DW)
+                return
+            end if
+        end if
+        if (e == 0) e = outcome(w_read(h, c_loc(buffer), size(buffer, kind=DW), c_loc(count), c_null_ptr))
+        if (e == ERR_BROKEN_PIPE) e = 0
+        if (e == 0) got = count
+    end function own_input
 
     integer(c_int) function queue_take(queue, limit, event) result(e)
         !! One completed operation, EVENT_NONE after `limit` nanoseconds or

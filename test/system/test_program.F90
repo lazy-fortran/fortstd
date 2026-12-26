@@ -91,6 +91,7 @@ contains
             call test_exchanged()
             call test_usage()
             call test_dialogue()
+            call test_own_input()
             call test_several()
             call test_wake()
             call test_errors()
@@ -111,6 +112,8 @@ contains
         type(file_t) :: lock
         type(file_info_t) :: info, same
         integer :: k, n, ios
+        integer(int64) :: before
+        logical :: ended
         real(kind(1d0)) :: x
         real, allocatable :: filled(:)
         call get_argument(2, what)
@@ -123,6 +126,19 @@ contains
                 flush (output_unit)
             end do
             write (error_unit, '(a)') 'done'
+        case ('listen')
+            do
+                before = time_steady()
+                call input_read(text, ended, st, SECOND / 5)
+                if (ended .or. .not. st%ok()) exit
+                if (len(text) == 0) then
+                    write (*, '(a,l1)') 'silence ', time_steady() - before >= SECOND / 5
+                else
+                    write (*, '(a,*(1x,i0))') 'heard', (iachar(text(k:k)), k = 1, len(text))
+                end if
+                flush (output_unit)
+            end do
+            write (*, '(a,2(1x,i0))') 'end', st%code, len(text)
         case ('exit')
             call get_argument(3, text)
             read (text, *) k
@@ -914,6 +930,56 @@ contains
         call program_close(run, other)
         call test_assert(suite, st%ok() .and. other%ok(), 'close')
     end subroutine test_dialogue
+
+    subroutine test_own_input()
+        !! A program that waits for its input for a limited time.
+        type(job_t) :: job
+        type(program_t) :: run
+        type(queue_t) :: queue
+        type(program_result_t) :: result
+        type(status_t) :: other
+        character(len=:), allocatable :: heard, rest
+        job = self_as('listen')
+        job%input%kind = STREAM_PIPE
+        job%output%kind = STREAM_PIPE
+        call queue_open(queue, st)
+        call program_start(run, job, st)
+        call test_assert(suite, st%ok(), 'start', message(st))
+        call queue_read(queue, run%output, 7, st)
+        heard = ''
+        call hear(queue, heard, 'silence')
+        ! without the end of a line, and bytes that a text stream would change
+        call queue_write(queue, run%input, 'a' // char(13) // char(10) // char(0) // char(26) // char(200), 8, st)
+        call hear(queue, heard, 'heard')
+        call test_assert(suite, index(plain(heard), 'silence T' // new_line('a')) == 1, 'no input within the limit', heard)
+        call test_assert(suite, index(heard, 'silence F') == 0, 'the limit is not shorter', heard)
+        call pipe_close(run%input, st)
+        call hear(queue, heard, 'end')
+        rest = in_one_line(plain(heard(index(heard, 'heard'):)))
+        call test_assert_equal_str(suite, 'heard 97 13 10 0 26 200 ', rest(:min(24, len(rest))), 'all bytes at once')
+        call test_assert(suite, index(rest, 'end 0 0 ') > 0, 'end of the input', rest)
+        call program_result(run, result, st)
+        call queue_close(queue, st)
+        call program_close(run, other)
+    end subroutine test_own_input
+
+    subroutine hear(queue, heard, awaited)
+        !! Adds output until a line starts with `awaited` and ends.
+        type(queue_t), intent(inout) :: queue
+        character(len=:), allocatable, intent(inout) :: heard
+        character(*), intent(in) :: awaited
+        type(event_t) :: event
+        integer :: at
+        do
+            at = index(heard, awaited)
+            if (at > 0) then
+                if (index(heard(at:), new_line('a')) > 0) return
+            end if
+            call queue_wait(queue, event, st, 20 * SECOND)
+            if (.not. st%ok() .or. event%kind == EVENT_NONE) return
+            if (event%kind == EVENT_DATA) heard = heard // event%text
+        end do
+    end subroutine hear
 
     function in_one_line(text) result(line)
         character(*), intent(in) :: text

@@ -9,7 +9,7 @@
 module fortstd_program_none
 #ifdef FORTSTD_NO_PROGRAMS
     !! Systems that cannot start programs, such as the browser.
-    use iso_c_binding, only: c_int
+    use iso_c_binding, only: c_int, c_char
     use iso_fortran_env, only: int64
     use fortstd_program_types
     use fortstd_string, only: string_list_t
@@ -19,6 +19,7 @@ module fortstd_program_none
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
         jobs_environment, jobs_replace
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
+    public :: own_input
 
     integer(c_int), parameter :: MISSING = 1
 
@@ -51,6 +52,14 @@ contains
         type(program_t), intent(inout) :: run
         e = MISSING
     end function jobs_measure
+
+    integer(c_int) function own_input(buffer, limit, got) result(e)
+        character(kind=c_char), intent(inout) :: buffer(:)
+        integer(int64), intent(in) :: limit
+        integer(int64), intent(out) :: got
+        got = -1
+        e = MISSING
+    end function own_input
 
     integer(c_int) function jobs_replace(job) result(e)
         type(job_t), intent(in) :: job

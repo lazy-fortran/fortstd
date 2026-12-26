@@ -35,6 +35,7 @@ module fortstd_system_types
     type, public :: file_info_t
         integer :: kind = 0
         integer(int64) :: size = 0              ! bytes
+        integer(int64) :: occupied = 0          ! bytes on the disk, 0 if the system does not say
         integer(int64) :: modified = 0          ! nanoseconds since 1970, UTC
         integer(int64) :: changed = 0           ! the same for content or attributes
         integer :: permissions = 0              ! POSIX bits, for example int(o'644')
