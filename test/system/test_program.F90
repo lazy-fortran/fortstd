@@ -86,6 +86,7 @@ contains
             call test_descendants()
             call test_ended_caller()
             call test_hold()
+            call test_replace()
             call test_usage()
             call test_dialogue()
             call test_several()
@@ -218,6 +219,21 @@ contains
                 call time_sleep(SECOND / 100)
             end do
             call c_abort()
+        case ('replace')
+            call program_start(child, self_as('ticker', arguments%items(3)%s), st)
+            do while (.not. file_exists(arguments%items(3)%s))
+                call time_sleep(SECOND / 100)
+            end do
+            write (*, '(i0)') system_process_id()
+            flush (output_unit)
+            job = self_as('number', 'as ' // UMLAUT)
+            allocate (job%environment)
+            call job%environment%push('FORTSTD_NEW=yes')
+            call program_replace(job, st)
+            write (*, '(i0)') st%code
+        case ('number')
+            call get_environment_variable('FORTSTD_NEW', line)
+            write (*, '(i0,1x,a,1x,a)') system_process_id(), arguments%items(3)%s, trim(line)
         case ('hold')
             ! uses time, memory and disk, and then waits for the end of its input
             allocate (filled(int(80 * MIB / 4)))
@@ -645,6 +661,27 @@ contains
         call file_close(other, st)
         call program_close(run, ending)
     end subroutine test_hold
+
+    subroutine test_replace()
+        type(program_result_t) :: result
+        character(len=:), allocatable :: output, before, after, name
+        character, parameter :: LF = new_line('a')
+        integer :: k
+        name = base // '/replaced'
+        call program_run(self_as('replace', name), result, st, output=output, limit=20 * SECOND)
+        output = plain(output)
+        k = index(output, LF)
+        before = output(:max(0, k - 1))
+        after = output(k + 1:)
+        if (system_name() == 'windows') then
+            write (name, '(i0)') STD_ERR_UNSUPPORTED
+            call test_assert_equal_str(suite, trim(name) // LF, after, 'a program cannot be replaced')
+            return
+        end if
+        call test_assert(suite, len(before) > 0 .and. result%exit_code == 0, 'a program is replaced')
+        call test_assert_equal_str(suite, before // ' as ' // UMLAUT // ' yes' // LF, after, 'and keeps its number')
+        call test_assert(suite, file_exists(name) .and. .not. ticks(name), 'what it started has ended')
+    end subroutine test_replace
 
     subroutine test_usage()
         type(job_t) :: job

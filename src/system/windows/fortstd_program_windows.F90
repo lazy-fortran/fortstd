@@ -14,7 +14,7 @@ module fortstd_program_windows
     private
 
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
-        jobs_environment, jobs_arguments
+        jobs_environment, jobs_replace, jobs_arguments
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
@@ -754,6 +754,11 @@ contains
         if (e == 0) e = outcome(w_query_job(int(run%group, HND), JOB_LIMITS, limits, 144_DW, c_null_ptr))
         run%usage%peak_memory = limits(18)
     end function jobs_measure
+
+    integer(c_int) function jobs_replace(job) result(e)
+        type(job_t), intent(in) :: job
+        e = 50      ! ERROR_NOT_SUPPORTED
+    end function jobs_replace
 
     integer(c_int) function jobs_hold(file) result(e)
         integer(int64), intent(in) :: file

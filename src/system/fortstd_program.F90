@@ -24,7 +24,7 @@ module fortstd_program
     public :: stream_t, job_t, pipe_t, program_t, program_result_t, program_usage_t, event_t, queue_t
 
     public :: program_start, program_result, program_stop, program_close, program_run, program_usage, &
-        program_hold, program_let_go, pipe_close
+        program_hold, program_let_go, program_replace, pipe_close
     public :: queue_open, queue_close, queue_read, queue_write, queue_program, queue_folder, &
         queue_remove, queue_wait, queue_wake
     public :: environment_copy, environment_set, program_arguments
@@ -59,22 +59,45 @@ contains
         type(job_t), intent(in) :: job
         type(status_t), intent(out) :: status
         type(job_t) :: found
+        call prepare(job, 'start', found, status)
+        if (.not. status%ok()) return
+        call report(status, jobs_start(found, run), 'start', job%program)
+    end subroutine program_start
+
+    subroutine program_replace(job, status)
+        !! The caller becomes the program and keeps its number, working folder
+        !! and streams, whatever the job says about them. It returns only if
+        !! that fails. Programs that the caller started end, unless their jobs
+        !! let them outlive it. Windows cannot do this.
+        type(job_t), intent(in) :: job
+        type(status_t), intent(out) :: status
+        type(job_t) :: found
+        call prepare(job, 'replace by', found, status)
+        if (status%ok()) call report(status, jobs_replace(found), 'replace by', job%program)
+    end subroutine program_replace
+
+    subroutine prepare(job, action, found, status)
+        !! `found` has the path of the program.
+        type(job_t), intent(in) :: job
+        character(*), intent(in) :: action
+        type(job_t), intent(out) :: found
+        type(status_t), intent(out) :: status
         character(len=:), allocatable :: here
         integer :: k
-        if (.not. possible('start', status)) return
+        if (.not. possible(action, status)) return
         if (.not. allocated(job%program)) then
-            status = status_fail(STD_ERR_ARGUMENT, 'start: no program given')
+            status = status_fail(STD_ERR_ARGUMENT, action // ': no program given')
             return
         end if
-        if (.not. usable(job%program, 'start', status)) return
+        if (.not. usable(job%program, action, status)) return
         do k = 1, job%arguments%n
             if (index(job%arguments%items(k)%s, c_null_char) > 0) &
-                status = status_fail(STD_ERR_ARGUMENT, 'start ' // job%program // ': NUL in an argument')
+                status = status_fail(STD_ERR_ARGUMENT, action // ' ' // job%program // ': NUL in an argument')
         end do
         if (allocated(job%environment)) then
             do k = 1, job%environment%n
                 if (index(job%environment%items(k)%s, c_null_char) > 0) &
-                    status = status_fail(STD_ERR_ARGUMENT, 'start ' // job%program // ': NUL in the environment')
+                    status = status_fail(STD_ERR_ARGUMENT, action // ' ' // job%program // ': NUL in the environment')
             end do
         end if
         if (.not. status%ok()) return
@@ -87,8 +110,7 @@ contains
             if (.not. status%ok()) return
             found%program = here // '/' // found%program
         end if
-        call report(status, jobs_start(found, run), 'start', job%program)
-    end subroutine program_start
+    end subroutine prepare
 
     pure logical function is_absolute(name)
         character(*), intent(in) :: name

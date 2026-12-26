@@ -45,7 +45,7 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | system | name, abilities, number of cores, memory, page size, process and user number |
 | file | open, close, read at position, write at position, make permanent, state, change size, set permissions and time, lock, read whole, replace whole, copy. Planned: map into memory |
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
-| program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, own arguments and environment in UTF-8. Planned: access and limits |
+| program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, become another program, own arguments and environment in UTF-8. Planned: access and limits |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
@@ -86,6 +86,8 @@ A descendant that moves to a session of its own and loses its parent, as a syste
 
 `program_hold` keeps a file and its lock for the caller until its programs have ended, also after a crash. The next owner of the lock finds none of them running.
 On FortOS a start with `leave_descendants` fails without the right for it.
+
+`program_replace` makes the caller another program with the same number, folder and streams, for example its own new version. Windows cannot do this.
 
 Four rules hold on every system:
 

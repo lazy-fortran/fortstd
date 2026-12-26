@@ -17,7 +17,7 @@ module fortstd_program_none
     private
 
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
-        jobs_environment
+        jobs_environment, jobs_replace
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
 
     integer(c_int), parameter :: MISSING = 1
@@ -51,6 +51,11 @@ contains
         type(program_t), intent(inout) :: run
         e = MISSING
     end function jobs_measure
+
+    integer(c_int) function jobs_replace(job) result(e)
+        type(job_t), intent(in) :: job
+        e = MISSING
+    end function jobs_replace
 
     integer(c_int) function jobs_hold(file) result(e)
         integer(int64), intent(in) :: file
