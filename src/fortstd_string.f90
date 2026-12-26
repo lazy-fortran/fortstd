@@ -2,6 +2,10 @@ module fortstd_string
     !! Strings of any length, lists of them, and a builder whose buffer grows
     !! geometrically, so building a string from pieces costs time linear in its
     !! length.
+    !!
+    !! A `string_t` and text mix freely: `s = 'a'`, `s = s//'b'`, `s == 'ab'`, `print *, s`.
+    !! `//` also takes numbers and logical values: `'x = '//x`. Comparisons are by the
+    !! bytes, and a blank at the end counts, unlike that between two texts.
     use iso_fortran_env, only: int32, int64, real32, real64
     use fortstd_number, only: write_fixed, write_number
     implicit none
@@ -9,6 +13,9 @@ module fortstd_string
 
     type, public :: string_t
         character(len=:), allocatable :: s
+    contains
+        procedure, private :: write_string
+        generic :: write(formatted) => write_string
     end type string_t
 
     type, public :: string_list_t
@@ -18,6 +25,8 @@ module fortstd_string
         procedure :: push => list_push
         procedure :: get => list_get
         procedure :: sort => list_sort
+        procedure :: join => list_join
+        procedure :: has => list_has
     end type string_list_t
 
     type, public :: builder_t
@@ -32,14 +41,283 @@ module fortstd_string
     end type builder_t
 
     public :: str, to_lower, to_upper, starts_with, ends_with, replace_all, contains_str, find_str, &
-        strip, repeat_str, split, join
+        strip, repeat_str, split, len, assignment(=), operator(//), operator(==), operator(/=), &
+        operator(<), operator(<=), operator(>), operator(>=)
 
     interface str
-        !! A number as text: an integer, or the fewest digits that give the real back.
-        module procedure str_int32, str_int64, str_real32, str_real64
+        !! As text: an integer, a real with the fewest digits that give it back or with
+        !! `decimals` of them, `true` or `false`, a string.
+        module procedure str_int32, str_int64, str_real32, str_real64, str_decimals32, str_decimals64, &
+            str_logical, str_string
     end interface str
 
+    interface len
+        module procedure length
+    end interface len
+
+    interface assignment(=)
+        module procedure text_to_string, string_to_text
+    end interface assignment(=)
+
+    interface operator(//)
+        module procedure string_string, string_text, text_string
+        module procedure text_int32, text_int64, text_real32, text_real64, text_logical
+        module procedure int32_text, int64_text, real32_text, real64_text, logical_text
+    end interface operator(//)
+
+    interface operator(==)
+        module procedure equal_strings, equal_string_text, equal_text_string
+    end interface operator(==)
+
+    interface operator(/=)
+        module procedure different_strings, different_string_text, different_text_string
+    end interface operator(/=)
+
+    interface operator(<)
+        module procedure string_before
+    end interface operator(<)
+
+    interface operator(<=)
+        module procedure string_not_behind
+    end interface operator(<=)
+
+    interface operator(>)
+        module procedure string_behind
+    end interface operator(>)
+
+    interface operator(>=)
+        module procedure string_not_before
+    end interface operator(>=)
+
 contains
+
+    ! ------ string_t. A string without a value is empty
+
+    pure integer function length(a)
+        type(string_t), intent(in) :: a
+        length = 0
+        if (allocated(a%s)) length = len(a%s)
+    end function length
+
+    pure function str_string(a) result(s)
+        type(string_t), intent(in) :: a
+        character(len=length(a)) :: s
+        if (allocated(a%s)) s = a%s
+    end function str_string
+
+    pure subroutine text_to_string(a, b)
+        type(string_t), intent(out) :: a
+        character(*), intent(in) :: b
+        a%s = b
+    end subroutine text_to_string
+
+    pure subroutine string_to_text(a, b)
+        character(len=:), allocatable, intent(out) :: a
+        type(string_t), intent(in) :: b
+        a = str(b)
+    end subroutine string_to_text
+
+    subroutine write_string(self, unit, iotype, v_list, iostat, iomsg)
+        class(string_t), intent(in) :: self
+        integer, intent(in) :: unit, v_list(:)
+        character(*), intent(in) :: iotype
+        integer, intent(out) :: iostat
+        character(*), intent(inout) :: iomsg
+        iostat = 0
+        if (allocated(self%s)) write (unit, '(a)', iostat=iostat, iomsg=iomsg) self%s
+    end subroutine write_string
+
+    pure function string_string(a, b) result(s)
+        type(string_t), intent(in) :: a, b
+        character(len=:), allocatable :: s
+        s = str(a)//str(b)
+    end function string_string
+
+    pure function string_text(a, b) result(s)
+        type(string_t), intent(in) :: a
+        character(*), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = str(a)//b
+    end function string_text
+
+    pure function text_string(a, b) result(s)
+        character(*), intent(in) :: a
+        type(string_t), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = a//str(b)
+    end function text_string
+
+    pure function text_int32(a, b) result(s)
+        character(*), intent(in) :: a
+        integer(int32), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = a//str(b)
+    end function text_int32
+
+    pure function text_int64(a, b) result(s)
+        character(*), intent(in) :: a
+        integer(int64), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = a//str(b)
+    end function text_int64
+
+    pure function text_real32(a, b) result(s)
+        character(*), intent(in) :: a
+        real(real32), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = a//str(b)
+    end function text_real32
+
+    pure function text_real64(a, b) result(s)
+        character(*), intent(in) :: a
+        real(real64), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = a//str(b)
+    end function text_real64
+
+    pure function text_logical(a, b) result(s)
+        character(*), intent(in) :: a
+        logical, intent(in) :: b
+        character(len=:), allocatable :: s
+        s = a//str(b)
+    end function text_logical
+
+    pure function int32_text(a, b) result(s)
+        integer(int32), intent(in) :: a
+        character(*), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = str(a)//b
+    end function int32_text
+
+    pure function int64_text(a, b) result(s)
+        integer(int64), intent(in) :: a
+        character(*), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = str(a)//b
+    end function int64_text
+
+    pure function real32_text(a, b) result(s)
+        real(real32), intent(in) :: a
+        character(*), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = str(a)//b
+    end function real32_text
+
+    pure function real64_text(a, b) result(s)
+        real(real64), intent(in) :: a
+        character(*), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = str(a)//b
+    end function real64_text
+
+    pure function logical_text(a, b) result(s)
+        logical, intent(in) :: a
+        character(*), intent(in) :: b
+        character(len=:), allocatable :: s
+        s = str(a)//b
+    end function logical_text
+    pure logical function equal_strings(a, b) result(r)
+        type(string_t), intent(in) :: a, b
+        r = same(str(a), str(b))
+    end function equal_strings
+
+    pure logical function equal_string_text(a, b) result(r)
+        type(string_t), intent(in) :: a
+        character(*), intent(in) :: b
+        r = same(str(a), b)
+    end function equal_string_text
+
+    pure logical function equal_text_string(a, b) result(r)
+        character(*), intent(in) :: a
+        type(string_t), intent(in) :: b
+        r = same(a, str(b))
+    end function equal_text_string
+
+    pure logical function different_strings(a, b) result(r)
+        type(string_t), intent(in) :: a, b
+        r = .not. same(str(a), str(b))
+    end function different_strings
+
+    pure logical function different_string_text(a, b) result(r)
+        type(string_t), intent(in) :: a
+        character(*), intent(in) :: b
+        r = .not. same(str(a), b)
+    end function different_string_text
+
+    pure logical function different_text_string(a, b) result(r)
+        character(*), intent(in) :: a
+        type(string_t), intent(in) :: b
+        r = .not. same(a, str(b))
+    end function different_text_string
+
+    pure logical function string_before(a, b) result(r)
+        type(string_t), intent(in) :: a, b
+        r = before(str(a), str(b))
+    end function string_before
+
+    pure logical function string_behind(a, b) result(r)
+        type(string_t), intent(in) :: a, b
+        r = before(str(b), str(a))
+    end function string_behind
+
+    pure logical function string_not_before(a, b) result(r)
+        type(string_t), intent(in) :: a, b
+        r = .not. before(str(a), str(b))
+    end function string_not_before
+
+    pure logical function string_not_behind(a, b) result(r)
+        type(string_t), intent(in) :: a, b
+        r = .not. before(str(b), str(a))
+    end function string_not_behind
+
+    pure logical function same(a, b)
+        !! `==` would take missing letters as blanks.
+        character(*), intent(in) :: a, b
+        same = len(a) == len(b)
+        if (same) same = a == b
+    end function same
+
+    ! ------ Lists
+
+    function list_join(self, separator) result(s)
+        class(string_list_t), intent(in) :: self
+        character(*), intent(in) :: separator
+        character(len=:), allocatable :: s
+        type(builder_t) :: b
+        integer :: k
+        do k = 1, self%n
+            if (k > 1) call b%add(separator)
+            call b%add(str(self%items(k)))
+        end do
+        s = b%str()
+    end function list_join
+
+    pure logical function list_has(self, s) result(has)
+        class(string_list_t), intent(in) :: self
+        character(*), intent(in) :: s
+        integer :: k
+        has = .true.
+        do k = 1, self%n
+            if (same(str(self%items(k)), s)) return
+        end do
+        has = .false.
+    end function list_has
+
+    function split(s, separator) result(parts)
+        !! What stands between the separators, also if it is empty. Without one, all of `s`.
+        character(*), intent(in) :: s, separator
+        type(string_list_t) :: parts
+        integer :: first, at
+        first = 1
+        do
+            at = 0
+            if (len(separator) > 0) at = index(s(first:), separator)
+            if (at == 0) exit
+            call parts%push(s(first:first + at - 2))
+            first = first + at - 1 + len(separator)
+        end do
+        call parts%push(s(first:))
+    end function split
 
     subroutine list_sort(self)
         !! By the bytes, so capital letters come before small ones.
@@ -94,10 +372,13 @@ contains
         class(string_list_t), intent(inout) :: self
         character(*), intent(in) :: s
         type(string_t), allocatable :: grown(:)
+        integer :: k
         if (.not. allocated(self%items)) allocate (self%items(8))
         if (self%n == size(self%items)) then
             allocate (grown(2 * self%n))
-            grown(1:self%n) = self%items(1:self%n)
+            do k = 1, self%n
+                call move_alloc(self%items(k)%s, grown(k)%s)
+            end do
             call move_alloc(grown, self%items)
         end if
         self%n = self%n + 1
@@ -204,6 +485,32 @@ contains
         s = buf(1:n)
     end function str_real64
 
+    pure function str_decimals32(x, decimals) result(s)
+        real(real32), intent(in) :: x
+        integer, intent(in) :: decimals
+        character(len=:), allocatable :: s
+        character(len=max(decimals, 0) + 50) :: buf
+        integer :: n
+        call write_fixed(x, max(decimals, 0), buf, n)
+        s = buf(1:n)
+    end function str_decimals32
+
+    pure function str_decimals64(x, decimals) result(s)
+        real(real64), intent(in) :: x
+        integer, intent(in) :: decimals
+        character(len=:), allocatable :: s
+        character(len=max(decimals, 0) + 320) :: buf
+        integer :: n
+        call write_fixed(x, max(decimals, 0), buf, n)
+        s = buf(1:n)
+    end function str_decimals64
+
+    pure function str_logical(x) result(s)
+        logical, intent(in) :: x
+        character(len=:), allocatable :: s
+        s = trim(merge('true ', 'false', x))
+    end function str_logical
+
     pure function to_lower(s) result(t)
         !! ASCII letters in lower case, other bytes unchanged.
         character(*), intent(in) :: s
@@ -257,60 +564,6 @@ contains
             if (c >= 97 .and. c <= 122) res(i:i) = achar(c - 32)
         end do
     end function to_upper
-
-    subroutine split(s, delimiter, parts, n_parts)
-        character(len=*), intent(in) :: s
-        character(len=*), intent(in) :: delimiter
-        character(len=256), intent(out) :: parts(:)
-        integer, intent(out) :: n_parts
-        integer :: dlen, slen, pos, start
-        dlen = len(delimiter)
-        slen = len(s)
-        n_parts = 0
-        if (dlen == 0) then
-            if (n_parts < size(parts)) then
-                n_parts = 1
-                parts(1) = s
-            end if
-            return
-        end if
-        start = 1
-        do
-            if (start > slen) then
-                if (n_parts < size(parts)) then
-                    n_parts = n_parts + 1
-                    parts(n_parts) = ''
-                end if
-                exit
-            end if
-            pos = index(s(start:), delimiter)
-            if (pos == 0) then
-                if (n_parts < size(parts)) then
-                    n_parts = n_parts + 1
-                    parts(n_parts) = s(start:)
-                end if
-                exit
-            end if
-            if (n_parts < size(parts)) then
-                n_parts = n_parts + 1
-                parts(n_parts) = s(start:start + pos - 2)
-            end if
-            start = start + pos - 1 + dlen
-        end do
-    end subroutine split
-
-    function join(parts, n_parts, delimiter) result(res)
-        character(len=256), intent(in) :: parts(:)
-        integer, intent(in) :: n_parts
-        character(len=*), intent(in) :: delimiter
-        character(len=:), allocatable :: res
-        integer :: i
-        res = ''
-        do i = 1, n_parts
-            if (i > 1) res = res // delimiter
-            res = res // trim(parts(i))
-        end do
-    end function join
 
     logical function contains_str(s, substr)
         character(len=*), intent(in) :: s
@@ -368,11 +621,7 @@ contains
         character(len=*), intent(in) :: s
         integer, intent(in) :: n
         character(len=:), allocatable :: res
-        integer :: i
-        res = ''
-        do i = 1, n
-            res = res // s
-        end do
+        res = repeat(s, max(n, 0))
     end function repeat_str
 
 end module fortstd_string

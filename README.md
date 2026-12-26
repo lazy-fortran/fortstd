@@ -8,7 +8,7 @@ gfortran and LFortran, so the same code runs natively and in WebAssembly.
 
 | Area | Contents |
 |---|---|
-| Strings | `string_t`, `string_list_t`, `builder_t` that grows geometrically, UTF-8 iteration, validation and case folding on byte strings |
+| Strings | `string_t` with `=`, `//`, comparisons and output, mixed with text, numbers and logical values: `s = 'x = '//x//', '//name`. `str(x, 3)` gives three decimals. `string_list_t` with `split`, `join`, `sort` and `has`, `builder_t` that grows geometrically. UTF-8: iteration, validation, capitals, small letters and search without regard to case for Latin, Greek and Cyrillic |
 | Numbers | `fortstd_number`: the fewest digits that read back as the same real, given decimals, integers, and reading, all correctly rounded and without the input and output of the run-time library |
 | Bytes | Growable `int8` buffers, readers and writers with explicit endianness for unsigned fields |
 | Containers | Vectors, hash maps from bytes or `int64` to `int64` index, sort by key returning a permutation |

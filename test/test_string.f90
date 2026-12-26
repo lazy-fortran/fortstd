@@ -3,9 +3,12 @@ program test_string
         test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_int, &
         test_assert_equal_str
-    use fortstd_string, only: to_lower, to_upper, split, join, starts_with, ends_with, &
-        contains_str, replace_str => replace_all, find_str, strip, repeat_str, string_list_t
-    use fortstd_utf8, only: utf8_len => utf8_count
+    use fortstd_string, only: to_lower, to_upper, split, starts_with, ends_with, &
+        contains_str, replace_str => replace_all, find_str, strip, repeat_str, string_list_t, string_t, str, &
+        len, assignment(=), operator(//), operator(==), operator(/=), operator(<), operator(<=), operator(>), &
+        operator(>=)
+    use fortstd_utf8, only: utf8_len => utf8_count, utf8_upper, utf8_lower, utf8_fold, utf8_encode, fold_cp, upper_cp
+    use, intrinsic :: iso_fortran_env, only: int64, real32, real64
     implicit none
 
     type(test_suite_t) :: suite
@@ -13,6 +16,8 @@ program test_string
     call test_suite_init(suite, 'fortstd_string')
     call test_to_lower_upper(suite)
     call test_split_join(suite)
+    call test_operators()
+    call test_cases_of_letters()
     call test_starts_ends_with(suite)
     call test_contains_find(suite)
     call test_replace(suite)
@@ -80,38 +85,101 @@ contains
 
     subroutine test_split_join(suite)
         type(test_suite_t), intent(inout) :: suite
-        character(len=256) :: parts(16)
-        integer :: n
+        type(string_list_t) :: list
+        character(len=:), allocatable :: long
+        integer :: k
 
-        call split('a,b,c', ',', parts, n)
-        call test_assert_equal_int(suite, 3, n, 'split: count')
-        call test_assert_equal_str(suite, 'a', trim(parts(1)), 'split: part 1')
-        call test_assert_equal_str(suite, 'b', trim(parts(2)), 'split: part 2')
-        call test_assert_equal_str(suite, 'c', trim(parts(3)), 'split: part 3')
+        list = split('a,,b ,', ',')
+        call test_assert_equal_int(suite, 4, list%n, 'split: count')
+        call test_assert_equal_str(suite, 'a', list%get(1), 'split: first part')
+        call test_assert_equal_str(suite, '', list%get(2), 'split: nothing between two separators')
+        call test_assert(suite, len(list%items(3)) == 2, 'split: blank at the end kept')
+        call test_assert_equal_str(suite, '', list%get(4), 'split: nothing behind the last separator')
+        call test_assert(suite, list%has('b ') .and. .not. list%has('b'), 'has')
+        call test_assert_equal_str(suite, 'a->->b ->', list%join('->'), 'join')
 
-        call split('hello', ',', parts, n)
-        call test_assert_equal_int(suite, 1, n, 'split: no delimiter')
-        call test_assert_equal_str(suite, 'hello', trim(parts(1)), &
-            'split: no delimiter content')
+        list = split('hello', ', ')
+        call test_assert(suite, list%n == 1 .and. list%get(1) == 'hello', 'split: no separator inside')
+        list = split('hello', '')
+        call test_assert(suite, list%n == 1 .and. list%get(1) == 'hello', 'split: empty separator')
+        list = split('', ',')
+        call test_assert(suite, list%n == 1 .and. len(list%items(1)) == 0, 'split: empty text')
 
-        call split('a,,b', ',', parts, n)
-        call test_assert_equal_int(suite, 3, n, 'split: consecutive delimiters')
-        call test_assert_equal_str(suite, '', trim(parts(2)), &
-            'split: empty part between delimiters')
-
-        call split('', ',', parts, n)
-        call test_assert_equal_int(suite, 1, n, 'split: empty string')
-
-        parts(1) = 'x'
-        parts(2) = 'y'
-        parts(3) = 'z'
-        call test_assert_equal_str(suite, '', join(parts, 0, ':'), &
-            'join: zero parts')
-        call test_assert_equal_str(suite, 'x:y:z', join(parts, 3, ':'), &
-            'join: three parts')
-        call test_assert_equal_str(suite, 'x', join(parts, 1, ':'), &
-            'join: one part')
+        ! longer than 256 characters and more than 16 parts, which an earlier version cut off
+        long = repeat('x', 1000)
+        list = split(long//';'//long, ';')
+        call test_assert(suite, len(list%items(2)) == 1000, 'split: long part')
+        long = '0'
+        do k = 1, 99
+            long = long//';'//str(k)
+        end do
+        list = split(long, ';')
+        call test_assert_equal_int(suite, 100, list%n, 'split: many parts')
+        call test_assert_equal_str(suite, long, list%join(';'), 'split and join')
     end subroutine test_split_join
+
+    subroutine test_operators()
+        type(string_t) :: a, b, none
+        character(len=:), allocatable :: text
+        character(len=20) :: written
+        a = 'ab'
+        b = a//'c'
+        text = b
+        call test_assert_equal_str(suite, 'abc', text, 'string to text')
+        text = 'x'//a//b//'y'
+        call test_assert_equal_str(suite, 'xababcy', text, 'joined')
+        text = a//b
+        call test_assert_equal_str(suite, 'ababc', text, 'two strings joined')
+        text = 'n = '//7//', '//1234567890123_int64//', '//0.1_real32//', '//2.5_real64//', '//.true.
+        call test_assert_equal_str(suite, 'n = 7, 1234567890123, 0.1, 2.5, true', text, 'numbers behind text')
+        text = 7//' '//(-8_int64//' ')//(0.1_real32//' ')//(2.5_real64//' ')//(.false.//'.')
+        call test_assert_equal_str(suite, '7 -8 0.1 2.5 false.', text, 'numbers in front of text')
+        call test_assert_equal_str(suite, '3.142', str(3.14159_real64, 3), 'given decimals')
+        call test_assert_equal_str(suite, '-0.50', str(-0.5_real32, 2), 'given decimals of a single')
+        call test_assert_equal_str(suite, '2', str(1.6_real64, 0), 'no decimals')
+
+        call test_assert(suite, a == 'ab' .and. 'ab' == a .and. .not. a == b, 'equal')
+        call test_assert(suite, a /= b .and. a /= 'x' .and. 'x' /= a .and. .not. a /= 'ab', 'different')
+        b = 'ab '
+        call test_assert(suite, a /= b .and. .not. a == 'ab ' .and. .not. 'ab ' == a, 'blank at the end counts')
+        call test_assert(suite, a < b .and. a <= b .and. b > a .and. b >= a, 'order')
+        call test_assert(suite, .not. b < a .and. .not. b <= a .and. .not. a > b .and. .not. a >= b, 'reverse order')
+        b = a
+        call test_assert(suite, a <= b .and. a >= b .and. .not. a < b .and. .not. a > b, 'order of equal ones')
+
+        call test_assert(suite, len(none) == 0 .and. none == '' .and. none//'a' == 'a', 'without a value')
+        write (written, *) a
+        call test_assert_equal_str(suite, 'ab', trim(adjustl(written)), 'written')
+        write (written, '(dt,a)') a, '|'
+        call test_assert_equal_str(suite, 'ab|', trim(written), 'written with a format')
+    end subroutine test_operators
+
+    subroutine test_cases_of_letters()
+        integer :: cp, wrong
+        call test_assert_equal_str(suite, utf8('C4 D6 178 416 3A3 3A3'), utf8_upper(utf8('E4 F6 FF 436 3C3 3C2')), 'capitals')
+        call test_assert_equal_str(suite, utf8('E4 F6 FF 436 3C3 DF'), utf8_lower(utf8('C4 D6 178 416 3A3 DF')), 'small letters')
+        call test_assert_equal_str(suite, 'ab1', utf8_fold('Ab1'), 'fold')
+        wrong = 0
+        do cp = 0, 2000
+            if (fold_cp(cp) /= cp .and. upper_cp(fold_cp(cp)) /= cp) wrong = wrong + 1
+            if (upper_cp(cp) /= cp .and. fold_cp(upper_cp(cp)) /= cp .and. cp /= 962) wrong = wrong + 1
+        end do
+        call test_assert_equal_int(suite, 0, wrong, 'capitals and small letters belong together')
+    end subroutine test_cases_of_letters
+
+    function utf8(points) result(s)
+        !! Text from hexadecimal code points.
+        character(*), intent(in) :: points
+        character(len=:), allocatable :: s
+        type(string_list_t) :: list
+        integer :: k, cp
+        list = split(points, ' ')
+        s = ''
+        do k = 1, list%n
+            read (list%items(k)%s, '(z8)') cp
+            s = s//utf8_encode(cp)
+        end do
+    end function utf8
 
     subroutine test_starts_ends_with(suite)
         type(test_suite_t), intent(inout) :: suite
