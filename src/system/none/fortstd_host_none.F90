@@ -16,7 +16,8 @@ module fortstd_host_none
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
         host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
-        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal
+        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
+        host_is_program
 
     integer(c_int), parameter :: MISSING = 1
 
@@ -201,6 +202,12 @@ contains
         host_user_id = 0
     end function host_user_id
 
+    logical function host_is_program(name, at)
+        character(*), intent(in) :: name
+        type(folder_t), intent(in), optional :: at
+        host_is_program = .false.
+    end function host_is_program
+
     logical function host_is_terminal(stream)
         integer, intent(in) :: stream
         host_is_terminal = .false.
@@ -235,16 +242,16 @@ contains
         code = STD_ERR_UNSUPPORTED
     end function host_error_code
 
-    function host_error_text(number) result(text)
+    subroutine host_error_text(number, text)
         integer(c_int), intent(in) :: number
-        character(len=:), allocatable :: text
+        character(len=:), allocatable, intent(out) :: text
         text = 'fortstd was built without a version for this system'
-    end function host_error_text
+    end subroutine host_error_text
 
-    function host_temporary_folder() result(path)
-        character(len=:), allocatable :: path
+    subroutine host_temporary_folder(path)
+        character(len=:), allocatable, intent(out) :: path
         path = '/tmp'
-    end function host_temporary_folder
+    end subroutine host_temporary_folder
 
 end module fortstd_host_none
 #endif

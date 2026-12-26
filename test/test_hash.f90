@@ -16,6 +16,7 @@ program test_hash
     type(sha256_stream_t) :: stream
     character(len=64) :: hex
     character(len=256) :: tmp
+    character(len=:), allocatable :: folder
     character(kind=c_char) :: part(28)
     integer :: ierr, u, k
 
@@ -28,7 +29,8 @@ program test_hash
         call sha256_stream_update(stream, part, 28)
     end do
     call test_assert_equal_str(suite, sha256_stream_final(stream), LONG, "SHA-256 streamed in two pieces")
-    tmp = folder_temporary()
+    call folder_temporary(folder)
+    tmp = folder
     open (newunit=u, file=trim(tmp) // "/fortstd-hash.txt", access="stream", form="unformatted", &
         status="replace")
     write (u) "abc"

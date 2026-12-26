@@ -29,13 +29,13 @@ module fortstd_system
     public :: file_t, folder_t, file_info_t
 
     public :: system_can, system_cores, system_memory, system_page_size, system_process_id, &
-        system_user_id, system_is_terminal
+        system_user_id, system_is_terminal, system_name
     public :: file_open, file_close, file_read_at, file_write_at, file_sync, file_resize, file_lock, &
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
-        file_set_permissions, file_set_modified, file_remove
+        file_set_permissions, file_set_modified, file_remove, file_is_program
     public :: folder_open, folder_close, folder_exists, folder_list, folder_create, folder_remove, &
         folder_remove_tree, folder_sync, folder_free_space, folder_temporary, folder_create_temporary
-    public :: name_rename, name_resolve, link_create, link_read
+    public :: name_rename, name_resolve, link_create, link_read, program_find
     public :: time_now, time_steady, time_sleep
     public :: random_bytes, random_name
 
@@ -53,6 +53,21 @@ contains
         integer, intent(in) :: ability
         system_can = host_can(ability)
     end function system_can
+
+    pure function system_name() result(name)
+        !! linux, macos or windows, blank on every other system.
+        character(len=7) :: name
+        name = ''
+#ifdef FORTSTD_LINUX
+        name = 'linux'
+#endif
+#ifdef FORTSTD_MACOS
+        name = 'macos'
+#endif
+#ifdef FORTSTD_WINDOWS
+        name = 'windows'
+#endif
+    end function system_name
 
     integer function system_cores()
         system_cores = host_cores()
@@ -87,13 +102,15 @@ contains
         integer(c_int), intent(in) :: number
         character(*), intent(in) :: action
         character(*), intent(in), optional :: name
+        character(len=:), allocatable :: text
         if (number == 0) return
+        call host_error_text(number, text)
         st%code = host_error_code(number)
         st%system_error = number
         if (present(name)) then
-            st%message = action // ' ' // name // ': ' // host_error_text(number)
+            st%message = action // ' ' // name // ': ' // text
         else
-            st%message = action // ': ' // host_error_text(number)
+            st%message = action // ': ' // text
         end if
     end subroutine report
 
@@ -362,31 +379,31 @@ contains
             call link_read(whole, target, status, at)
             if (.not. status%ok()) return
             if (scan(target(1:min(1, len(target))), '/\') == 0 .and. index(target, ':') /= 2) &
-                target = parent(whole) // target
+                target = whole(1:parent_end(whole)) // target
             whole = target
         end do
         status = status_fail(STD_ERR_IO, 'write ' // name // ': too many symbolic links')
     end subroutine follow_links
 
-    pure function parent(name) result(p)
-        !! The name up to and with the last separator.
+    ! gfortran keeps the length of a function result of deferred length in static
+    ! memory (GCC bug 113797), so threads must not call such a function.
+
+    pure integer function parent_end(name) result(k)
+        !! Where the last separator stands, 0 without one.
         character(*), intent(in) :: name
-        character(len=:), allocatable :: p
-        integer :: k
 #ifdef FORTSTD_WINDOWS
         k = scan(name, '/\', back=.true.)
 #else
         k = index(name, '/', back=.true.)
 #endif
-        p = name(1:k)
-    end function parent
+    end function parent_end
 
     subroutine sync_parent(name, status, at)
         character(*), intent(in) :: name
         type(status_t), intent(out) :: status
         type(folder_t), intent(in), optional :: at
         character(len=:), allocatable :: above
-        above = parent(name)
+        above = name(1:parent_end(name))
         if (len(above) == 0) above = '.'
         call folder_sync(above, status, at)
     end subroutine sync_parent
@@ -462,6 +479,67 @@ contains
         call report(status, host_remove(name, .false., at), 'remove', name)
     end subroutine file_remove
 
+    logical function file_is_program(name, at)
+        !! Whether this user can start the file.
+        character(*), intent(in) :: name
+        type(folder_t), intent(in), optional :: at
+        type(status_t) :: status
+        file_is_program = usable(name, 'look at', status)
+        if (file_is_program) file_is_program = host_is_program(name, at)
+    end function file_is_program
+
+    subroutine program_find(command, path, status)
+        !! The file that a shell would start for `command`: the name itself if it
+        !! contains a folder, else the first match in the folders of the variable
+        !! PATH. Windows also finds it with ".exe" added.
+        character(*), intent(in) :: command
+        character(len=:), allocatable, intent(out) :: path
+        type(status_t), intent(out) :: status
+        character(len=:), allocatable :: folders
+        integer :: first, last, n
+#ifdef FORTSTD_WINDOWS
+        character(*), parameter :: SEPARATOR = ';', IN_A_FOLDER = '/\:'
+#else
+        character(*), parameter :: SEPARATOR = ':', IN_A_FOLDER = '/'
+#endif
+        path = ''
+        if (.not. usable(command, 'find program', status)) return
+        if (scan(command, IN_A_FOLDER) > 0) then
+            call take(command)
+        else
+            call get_environment_variable('PATH', length=n)
+            allocate (character(len=n) :: folders)
+            if (n > 0) call get_environment_variable('PATH', folders)
+            first = 1
+            if (n == 0) first = 2       ! no PATH does not mean the current folder
+            do while (first <= n + 1 .and. len(path) == 0)
+                last = index(folders(first:), SEPARATOR) + first - 2
+                if (last < first - 1) last = n
+                if (last < first) then
+                    call take('./' // command)
+                else
+                    call take(folders(first:last) // '/' // command)
+                end if
+                first = last + 2
+            end do
+        end if
+        if (len(path) == 0) status = status_fail(STD_ERR_NOT_FOUND, 'find program ' // command // ': not found')
+
+    contains
+
+        subroutine take(name)
+            character(*), intent(in) :: name
+            if (file_is_program(name)) then
+                path = name
+#ifdef FORTSTD_WINDOWS
+            else if (file_is_program(name // '.exe')) then
+                path = name // '.exe'
+#endif
+            end if
+        end subroutine take
+
+    end subroutine program_find
+
     ! folders
 
     subroutine folder_open(folder, name, status, at)
@@ -520,8 +598,7 @@ contains
         type(folder_t), intent(in), optional :: at
         integer, intent(in), optional :: permissions
         logical, intent(in), optional :: parents
-        character(len=:), allocatable :: above
-        integer :: mode
+        integer :: mode, above
         logical :: all
         if (.not. usable(name, 'create folder', status)) return
         mode = ORDINARY_FOLDER
@@ -537,10 +614,10 @@ contains
             return
         end if
         if (status%code /= STD_ERR_NOT_FOUND) return
-        above = without_end(name)
-        above = without_end(parent(above))
-        if (len(above) == 0 .or. len(above) >= len(name)) return
-        call folder_create(above, status, at, permissions, .true.)
+        above = parent_end(name(1:last_letter(name)))
+        above = last_letter(name(1:above))
+        if (above == 0) return
+        call folder_create(name(1:above), status, at, permissions, .true.)
         if (.not. status%ok()) return
         call report(status, host_create_folder(name, mode, at), 'create folder', name)
         if (status%code == STD_ERR_EXISTS) then     ! another program was faster
@@ -548,11 +625,9 @@ contains
         end if
     end subroutine folder_create
 
-    pure function without_end(name) result(short)
-        !! The name without separators at the end.
+    pure integer function last_letter(name) result(n)
+        !! The length without separators at the end, but at least 1 of 1.
         character(*), intent(in) :: name
-        character(len=:), allocatable :: short
-        integer :: n
         n = len(name)
         do while (n > 1)
 #ifdef FORTSTD_WINDOWS
@@ -562,8 +637,7 @@ contains
 #endif
             n = n - 1
         end do
-        short = name(1:n)
-    end function without_end
+    end function last_letter
 
     subroutine folder_remove(name, status, at)
         !! An empty folder.
@@ -666,11 +740,11 @@ contains
         call folder_close(folder, closing)
     end subroutine folder_free_space
 
-    function folder_temporary() result(path)
+    subroutine folder_temporary(path)
         !! The folder that the system names for temporary files.
-        character(len=:), allocatable :: path
-        path = host_temporary_folder()
-    end function folder_temporary
+        character(len=:), allocatable, intent(out) :: path
+        call host_temporary_folder(path)
+    end subroutine folder_temporary
 
     subroutine folder_create_temporary(prefix, path, status)
         !! A new folder for this user alone, `path` is its full name.
@@ -681,7 +755,8 @@ contains
         path = ''
         call random_name(suffix, status)
         if (.not. status%ok()) return
-        path = folder_temporary() // '/' // prefix // suffix
+        call folder_temporary(path)
+        path = path // '/' // prefix // suffix
         call folder_create(path, status, permissions=int(o'700'))
     end subroutine folder_create_temporary
 

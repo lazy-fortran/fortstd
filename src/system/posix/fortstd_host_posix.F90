@@ -15,7 +15,8 @@ module fortstd_host_posix
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
         host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
-        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal
+        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
+        host_is_program
 
     integer(c_int), parameter :: EINTR = 4, EEXIST = 17, EINVAL = 22, EIO = 5
     integer(c_int), parameter :: LOCK_SH = 1, LOCK_EX = 2, LOCK_NB = 4, LOCK_UN = 8
@@ -304,6 +305,13 @@ module fortstd_host_posix
             import :: c_int
             integer(c_int) :: uid
         end function c_getuid
+
+        function c_faccessat(at, path, mode, flags) bind(C, name='faccessat') result(rc)
+            import :: c_char, c_int
+            integer(c_int), value :: at, mode, flags
+            character(kind=c_char), intent(in) :: path(*)
+            integer(c_int) :: rc
+        end function c_faccessat
 
         function c_isatty(fd) bind(C, name='isatty') result(yes)
             import :: c_int
@@ -762,6 +770,19 @@ contains
         host_user_id = iand(int(c_getuid(), int64), int(z'FFFFFFFF', int64))
     end function host_user_id
 
+    logical function host_is_program(name, at)
+        character(*), intent(in) :: name
+        type(folder_t), intent(in), optional :: at
+        integer(c_int), parameter :: X_OK = 1
+        type(file_info_t) :: info
+        character(len=:), allocatable :: path
+        host_is_program = .false.
+        ! a folder may be entered with the same permission
+        if (host_info(name, .true., info, at) /= 0 .or. info%kind /= KIND_FILE) return
+        path = name // c_null_char
+        host_is_program = c_faccessat(start(at), path, X_OK, 0_c_int) == 0
+    end function host_is_program
+
     logical function host_is_terminal(stream)
         integer, intent(in) :: stream
         host_is_terminal = c_isatty(int(stream, c_int)) == 1
@@ -817,9 +838,9 @@ contains
         end if
     end function host_error_code
 
-    function host_error_text(number) result(text)
+    subroutine host_error_text(number, text)
         integer(c_int), intent(in) :: number
-        character(len=:), allocatable :: text
+        character(len=:), allocatable, intent(out) :: text
         character(kind=c_char), pointer :: bytes(:)
         integer :: n
         call c_f_pointer(c_strerror(number), bytes, [256])
@@ -828,10 +849,10 @@ contains
             if (bytes(n) == c_null_char) exit
             text = text // bytes(n)
         end do
-    end function host_error_text
+    end subroutine host_error_text
 
-    function host_temporary_folder() result(path)
-        character(len=:), allocatable :: path
+    subroutine host_temporary_folder(path)
+        character(len=:), allocatable, intent(out) :: path
         integer :: n
         call get_environment_variable('TMPDIR', length=n)
         if (n == 0) then
@@ -840,7 +861,7 @@ contains
         end if
         allocate (character(len=n) :: path)
         call get_environment_variable('TMPDIR', path)
-    end function host_temporary_folder
+    end subroutine host_temporary_folder
 
 end module fortstd_host_posix
 #endif

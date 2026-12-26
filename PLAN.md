@@ -62,10 +62,10 @@ foreign handle returns an error instead of crashing.
 [SYSTEM.md](SYSTEM.md) describes it. Hosts are Linux, macOS and Windows, the browser reports what it lacks, FortOS follows by group:
 files, folders, clock and random bytes with its step K3, programs, waiting and limits with K4, network with K5.
 
-- [ ] Types, status codes and abilities. Version for Linux and macOS: files, folders, clock, random bytes.
+- [x] Types, status codes and abilities. Linux, macOS and Windows: files, folders, clock, random bytes, search for programs.
       `fortstd_file.c` is deleted.
 - [ ] Programs: start, stop, consumption, queue for waiting, watching folders, common memory. Linux and macOS.
-- [ ] Windows for both, from the present code in fx and fo, before fx deletes its C.
+- [ ] Windows for programs, waiting and watching, from the present code in fx and fo, before fx deletes its C.
 - [ ] Confinement and limits on Linux, starter program. Examination of macOS and Windows.
 - [ ] Network and terminal.
 - [ ] Check in the shared CI that no other repository declares system functions or adds C for them, with a list of
@@ -75,7 +75,7 @@ Order of the users. Each one deletes its own C in the same change:
 
 | Repository | C lines now | Replaced by |
 |---|---|---|
-| fx | 9,000 | files, folders, programs, watching. The rules of the store become Fortran |
+| fx | 8,000 | programs, watching, files of the store. The rules of the store become Fortran |
 | fo | 13,000 | programs, waiting, watching, folders. Its process control moves to fx where dat needs it too |
 | dat, Forty | none, direct calls | files, programs with access lists |
 | fortweb | none, direct calls | network, waiting, watching, programs without `fork` |

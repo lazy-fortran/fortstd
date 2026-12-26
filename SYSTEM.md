@@ -1,7 +1,8 @@
 # System interface
 
 All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
-macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). State: design. The order of work is step D5 of
+macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). The module `fortstd_system` contains
+files, folders, clock, random bytes and the search for programs on Linux, macOS and Windows. The other groups are design. The order of work is step D5 of
 [PLAN.md](PLAN.md).
 
 ```text
@@ -40,10 +41,10 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 
 | Group | Operations |
 |---|---|
-| system | abilities, number of cores, memory, page size |
-| file | open, close, read at position, write at position, make permanent, state, change size, set permissions, map into memory, lock |
-| folder | open, list, create, remove, rename, publish without overwriting, read and create symbolic link, free space |
-| program | start, stop with all descendants, end and consumption |
+| system | name, abilities, number of cores, memory, page size, process and user number |
+| file | open, close, read at position, write at position, make permanent, state, change size, set permissions and time, lock, read whole, replace whole, copy. Planned: map into memory |
+| folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
+| program | find in `PATH`. Planned: start, stop with all descendants, end and consumption |
 | waiting | create queue, add source, wait with time limit |
 | watching | changes in a folder |
 | memory | common memory of two programs |
@@ -93,8 +94,9 @@ macOS is a full host for development and daily use, on Apple's processors only. 
   macOS 26.6). With unused arguments in between that fill the eight argument registers, the rights are 600. That is six
   for `open`, as measured, likewise for `fcntl` and `ioctl`, and five for `openat`. Standard Fortran does not cover such calls. Where another function exists, it is used. The rest has a declaration
   of its own for macOS and a test of the result with every compiler. Linux keeps the plain declaration.
-- **Records and constants** of the C library differ from Linux. Each system has its own file with them. A small C program in the tests
-  compares sizes, positions and values with the headers of the system. Later the [C mode of ffc](https://github.com/lazy-fortran/fortos/blob/main/design/C.md) does this.
+- **Records and constants** of the C library differ from Linux. Each system has its own declarations. The tests
+  check the effect of every operation, for example size, time and permissions of a file just written. Later the [C mode of ffc](https://github.com/lazy-fortran/fortos/blob/main/design/C.md)
+  compares the declarations with the headers of the system.
 
 For daily agents `sandbox-exec` suffices at first. [hackl](https://github.com/computor-org/hackl) uses it to block writing, reading of chosen folders and the network.
 Untrusted programs run on macOS in a virtual machine with the hypervisor of the system, later with FortOS as its kernel.
@@ -102,11 +104,17 @@ Untrusted programs run on macOS in a virtual machine with the hypervisor of the 
 ## Implementation
 
 ```text
-src/system/system.f90              types, operations, status
-src/system/<system>/*.f90          one folder per system, same procedure names
+src/system/fortstd_system.F90      operations and status
+src/system/fortstd_system_types.f90
+src/system/<system>/*.F90          posix, windows and none, same procedure names
 test/system/                       one set of tests for all
 ```
 
+- gfortran defines no macro that names the system. The feature `platform` in `fpm.toml` defines `FORTSTD_LINUX`, `FORTSTD_MACOS` or `FORTSTD_WINDOWS`,
+  and `FORTSTD_POSIX` for the first two. It names the building system, so cross-compilation has to pass the macro of the target. Without a macro every operation returns `unsupported`.
+- Names are UTF-8 on Windows too, also beyond 260 characters. The `open` statement of gfortran reaches only names in the code page of the system and up to 260 characters.
+- Procedures that threads may call return text through an argument. gfortran keeps the length of a function result of deferred length in static memory
+  ([GCC bug 113797](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=113797)).
 - No C source. Programs start through `posix_spawn` on Linux and macOS, tested from Fortran, and through `CreateProcessW` on Windows. `fork` from Fortran is not used, since only few functions are safe after it.
 - Confinement on Linux is set up by a small starter program that restricts itself and then becomes the requested program.
 - Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, `close_range` in the starter on Linux, a list of handles on Windows.

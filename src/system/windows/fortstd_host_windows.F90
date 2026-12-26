@@ -16,7 +16,8 @@ module fortstd_host_windows
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
         host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
-        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal
+        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
+        host_is_program
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
     integer(HND), parameter :: INVALID = -1
@@ -57,6 +58,13 @@ module fortstd_host_windows
             import :: DW
             integer(DW) :: e
         end function w_last_error
+
+        function w_binary_type(path, kind) bind(C, name='GetBinaryTypeW') result(ok)
+            import :: c_int, DW, WC
+            integer(WC), intent(in) :: path(*)
+            integer(DW), intent(out) :: kind
+            integer(c_int) :: ok
+        end function w_binary_type
 
         function w_to_wide(page, flags, text, n, wide, size) bind(C, name='MultiByteToWideChar') result(m)
             import :: DW, WC, c_int, c_char
@@ -370,9 +378,9 @@ contains
         w(n + 1) = 0
     end function wide
 
-    function narrow(w) result(text)
+    subroutine narrow(w, text)
         integer(WC), intent(in) :: w(:)
-        character(len=:), allocatable :: text
+        character(len=:), allocatable, intent(out) :: text
         character(kind=c_char) :: none(1)
         integer(c_int) :: n
         if (size(w) == 0) then
@@ -382,7 +390,7 @@ contains
         n = w_from_wide(65001_DW, 0_DW, w, int(size(w), c_int), none, 0_c_int, c_null_ptr, c_null_ptr)
         allocate (character(len=n) :: text)
         n = w_from_wide(65001_DW, 0_DW, w, int(size(w), c_int), text, n, c_null_ptr, c_null_ptr)
-    end function narrow
+    end subroutine narrow
 
     logical function is_absolute(name)
         character(*), intent(in) :: name
@@ -652,7 +660,7 @@ contains
         end if
         path = full_name(name, at)
         folder%handle = h
-        folder%path = narrow(path(1:size(path) - 1))
+        call narrow(path(1:size(path) - 1), folder%path)
     end function host_open_folder
 
     integer(c_int) function host_create_folder(name, permissions, at) result(e)
@@ -690,7 +698,7 @@ contains
             do while (found(23 + n) /= 0)
                 n = n + 1
             end do
-            name = narrow(found(23:22 + n))
+            call narrow(found(23:22 + n), name)
             if (name /= '.' .and. name /= '..') then
                 attributes = transfer(found(1:2), attributes)
                 tag = transfer(found(19:20), tag)
@@ -806,7 +814,7 @@ contains
         first = buffer(7) / 2 + 9
         if (tag == TAG_SYMLINK) first = first + 2
         n = buffer(8) / 2
-        target = narrow(buffer(first:first + n - 1))
+        call narrow(buffer(first:first + n - 1), target)
     end function host_read_link
 
     integer(c_int) function host_free_space(folder, bytes, total) result(e)
@@ -859,6 +867,15 @@ contains
         host_user_id = 0
     end function host_user_id
 
+    logical function host_is_program(name, at)
+        character(*), intent(in) :: name
+        type(folder_t), intent(in), optional :: at
+        integer(WC), allocatable :: path(:)
+        integer(DW) :: kind
+        path = full_name(name, at)
+        host_is_program = w_binary_type(path, kind) /= 0
+    end function host_is_program
+
     logical function host_is_terminal(stream)
         integer, intent(in) :: stream
         integer(DW) :: mode
@@ -880,7 +897,7 @@ contains
         if (n == 0) e = w_last_error()
         ok = w_close(h)
         if (e /= 0) return
-        whole = narrow(w(1:n))
+        call narrow(w(1:n), whole)
         if (index(whole, '\\?\UNC\') == 1) then
             whole = '\\' // whole(9:)
         else if (index(whole, '\\?\') == 1) then
@@ -929,9 +946,9 @@ contains
         end select
     end function host_error_code
 
-    function host_error_text(number) result(text)
+    subroutine host_error_text(number, text)
         integer(c_int), intent(in) :: number
-        character(len=:), allocatable :: text
+        character(len=:), allocatable, intent(out) :: text
         integer(WC) :: w(512)
         integer(DW) :: n
         ! from the system, without inserting arguments, in English if installed
@@ -941,11 +958,11 @@ contains
             if (all(w(n) /= [10_WC, 13_WC, 32_WC, 46_WC])) exit
             n = n - 1
         end do
-        text = narrow(w(1:n))
-    end function host_error_text
+        call narrow(w(1:n), text)
+    end subroutine host_error_text
 
-    function host_temporary_folder() result(path)
-        character(len=:), allocatable :: path
+    subroutine host_temporary_folder(path)
+        character(len=:), allocatable, intent(out) :: path
         integer(WC) :: w(1024)
         integer(DW) :: n
         n = w_temp_path(1024_DW, w)
@@ -953,8 +970,8 @@ contains
             if (w(n) /= 92) exit
             n = n - 1
         end do
-        path = narrow(w(1:n))
-    end function host_temporary_folder
+        call narrow(w(1:n), path)
+    end subroutine host_temporary_folder
 
 end module fortstd_host_windows
 #endif
