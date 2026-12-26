@@ -31,6 +31,7 @@ program test_system
         call test_links()
         call test_locks()
         call test_errors()
+        call test_programs()
         call folder_close(top, st)
         call folder_remove_tree(base, st)
         call test_assert(suite, st%ok() .and. .not. folder_exists(base), 'remove the tree', message(st))
@@ -219,6 +220,24 @@ contains
         call name_resolve(base // '/nothing', text, st)
         call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'resolve a missing name')
     end subroutine test_names
+
+    subroutine test_programs()
+        character(len=:), allocatable :: path
+        call test_assert(suite, .not. file_is_program(base), 'a folder is no program')
+        call file_write_all('script', '#!/bin/sh', st, top, permissions=int(o'644'))
+        call test_assert(suite, .not. file_is_program('script', top), 'a text is no program')
+        if (system_can(CAN_SET_PERMISSIONS)) then
+            call file_set_permissions('script', int(o'755'), st, top)
+            call test_assert(suite, file_is_program('script', top), 'a file that may be started')
+            call program_find(base // '/script', path, st)
+            call test_assert_equal_str(suite, base // '/script', path, 'a program given with its folder')
+        end if
+        call program_find(trim(merge('cmd', 'sh ', system_name() == 'windows')), path, st)
+        call test_assert(suite, st%ok() .and. file_is_program(path) .and. &
+            scan(path, '/\') > 0, 'a program in PATH', path)
+        call program_find('no such program', path, st)
+        call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'a missing program')
+    end subroutine test_programs
 
     subroutine test_links()
         type(file_info_t) :: info
