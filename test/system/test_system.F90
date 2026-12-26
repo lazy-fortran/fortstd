@@ -331,6 +331,7 @@ contains
         integer(int64) :: bytes, total
         integer :: k, files, folders
         character(len=12) :: name
+        logical :: shared
         call folder_create('a/b//c/', st, top, parents=.true.)
         call test_assert(suite, st%ok() .and. folder_exists('a/b/c', top), 'create folders with parents', message(st))
         call folder_create('a/b/c', st, top, parents=.true.)
@@ -367,6 +368,10 @@ contains
         end if
         call disk_sync('no such folder', st, top)
         call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'the disk of a missing folder')
+        call folder_locks_shared('a', shared, st, top)
+        call test_assert(suite, st%ok() .and. shared, 'locks of a local disk hold for all', message(st))
+        call folder_locks_shared('no such folder', shared, st, top)
+        call test_assert(suite, st%code == STD_ERR_NOT_FOUND .and. .not. shared, 'locks of a missing folder')
         call folder_create('from', st, top)
         call file_write_all('from/x', 'x', st, top)
         call folder_create('hollow', st, top)

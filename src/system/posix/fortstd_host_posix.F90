@@ -20,7 +20,7 @@ module fortstd_host_posix
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program, host_parent_id, host_process_identity, host_processor, host_catch_stop, &
         host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, last_error, &
-        host_set_handle_permissions, host_sync_disk, host_name_key
+        host_set_handle_permissions, host_sync_disk, host_locks_shared, host_name_key
 
     ! set by the procedure that the system calls when this program shall stop
     integer(c_int), volatile, save :: stop_asked = 0
@@ -469,6 +469,13 @@ module fortstd_host_posix
             integer(c_int), value :: fd
             integer(c_int) :: rc
         end function c_syncfs
+
+        function c_fstatfs(fd, about) bind(C, name='fstatfs') result(rc)
+            import :: c_int, c_long
+            integer(c_int), value :: fd
+            integer(c_long), intent(inout) :: about(*)
+            integer(c_int) :: rc
+        end function c_fstatfs
 #endif
 
 #ifdef FORTSTD_MACOS
@@ -660,6 +667,24 @@ contains
         e = ENOTSUP
 #endif
     end function host_sync_disk
+
+    integer(c_int) function host_locks_shared(folder, shared) result(e)
+        !! BeeGFS keeps the locks of a file on each computer by itself, unless
+        !! the administrator turned global locks on, which cannot be asked.
+        type(folder_t), intent(in) :: folder
+        logical, intent(out) :: shared
+#ifdef FORTSTD_LINUX
+        integer(c_long), parameter :: BEEGFS = int(z'19830326', c_long)
+        ! struct statfs starts with the type and needs 120 bytes
+        integer(c_long) :: about(32)
+        about = 0
+        e = outcome(c_fstatfs(int(folder%handle, c_int), about))
+        shared = e == 0 .and. about(1) /= BEEGFS
+#else
+        shared = folder%handle >= 0
+        e = 0
+#endif
+    end function host_locks_shared
 
     integer(c_int) function host_resize(handle, size) result(e)
         integer(int64), intent(in) :: handle, size

@@ -20,7 +20,7 @@ module fortstd_host_none
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program, host_parent_id, host_process_identity, host_processor, host_catch_stop, &
         host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, &
-        host_set_handle_permissions, host_sync_disk, host_name_key
+        host_set_handle_permissions, host_sync_disk, host_locks_shared, host_name_key
 
     integer(c_int), parameter :: MISSING = 1
 
@@ -157,6 +157,13 @@ contains
         type(folder_t), intent(in) :: folder
         e = MISSING
     end function host_sync_disk
+
+    integer(c_int) function host_locks_shared(folder, shared) result(e)
+        type(folder_t), intent(in) :: folder
+        logical, intent(out) :: shared
+        shared = .false.
+        e = MISSING
+    end function host_locks_shared
 
     integer(c_int) function host_name_key(name, key) result(e)
         character(*), intent(in) :: name
