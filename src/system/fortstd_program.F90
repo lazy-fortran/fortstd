@@ -29,6 +29,8 @@ module fortstd_program
         queue_remove, queue_wait, queue_wake
     public :: environment_copy, environment_set, program_arguments, input_read
 
+    integer(int64), parameter :: LONGEST = 2_int64**62     ! 146 years, so that no deadline overflows
+
     type :: text_t
         character(len=:), allocatable :: buffer
         integer(int64) :: n = 0
@@ -263,7 +265,7 @@ contains
         if (present(output)) started%output = stream_t(STREAM_PIPE)
         if (present(error)) started%error = stream_t(STREAM_PIPE)
         deadline = -1
-        if (present(limit)) deadline = time_steady() + limit
+        if (present(limit)) deadline = time_steady() + min(max(0_int64, limit), LONGEST)
         timed_out = .false.
         open_sources = 1
         call queue_open(queue, status)
@@ -491,7 +493,7 @@ contains
         integer :: k
         rest = -1
         if (present(limit)) then
-            rest = max(0_int64, limit)
+            rest = min(max(0_int64, limit), LONGEST)
             deadline = time_steady() + rest
         end if
         do
@@ -522,7 +524,7 @@ contains
         end if
         rest = -1
         if (present(limit)) then
-            rest = max(0_int64, limit)
+            rest = min(max(0_int64, limit), LONGEST)
             deadline = time_steady() + rest
         end if
         e = 0

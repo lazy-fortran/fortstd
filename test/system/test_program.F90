@@ -92,6 +92,7 @@ contains
             call test_usage()
             call test_dialogue()
             call test_own_input()
+            call test_endless_limit()
             call test_several()
             call test_wake()
             call test_errors()
@@ -112,7 +113,7 @@ contains
         type(file_t) :: lock
         type(file_info_t) :: info, same
         integer :: k, n, ios
-        integer(int64) :: before
+        integer(int64) :: before, limit
         logical :: ended
         real(kind(1d0)) :: x
         real, allocatable :: filled(:)
@@ -129,7 +130,9 @@ contains
         case ('listen')
             do
                 before = time_steady()
-                call input_read(text, ended, st, SECOND / 5)
+                limit = SECOND / 5
+                if (arguments%n > 2) limit = huge(limit)
+                call input_read(text, ended, st, limit)
                 if (ended .or. .not. st%ok()) exit
                 if (len(text) == 0) then
                     write (*, '(a,l1)') 'silence ', time_steady() - before >= SECOND / 5
@@ -962,6 +965,29 @@ contains
         call queue_close(queue, st)
         call program_close(run, other)
     end subroutine test_own_input
+
+    subroutine test_endless_limit()
+        !! The largest limit is no limit, for the one that reads and for the one
+        !! that waits.
+        type(job_t) :: job
+        type(program_t) :: run
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(status_t) :: other
+        job = self_as('listen', 'endless')
+        job%input%kind = STREAM_PIPE
+        job%output%kind = STREAM_PIPE
+        call queue_open(queue, st)
+        call program_start(run, job, st)
+        call queue_read(queue, run%output, 7, st)
+        call queue_wait(queue, event, st, SECOND / 2)
+        call test_assert_equal_int(suite, EVENT_NONE, event%kind, 'reading waits')
+        call pipe_close(run%input, st)
+        call queue_wait(queue, event, st, huge(SECOND))
+        call test_assert(suite, st%ok() .and. event%kind == EVENT_DATA, 'waiting waits', message(st))
+        call queue_close(queue, st)
+        call program_close(run, other)
+    end subroutine test_endless_limit
 
     subroutine hear(queue, heard, awaited)
         !! Adds output until a line starts with `awaited` and ends.
