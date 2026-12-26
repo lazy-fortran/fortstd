@@ -957,13 +957,11 @@ contains
             select case (head(2))
             case (2, 4)
                 call queue_report(queue, index, EVENT_REMOVED, name)
-            case (3)
-                ! a folder counts as modified whenever something in it changes
-                info%kind = 0
-                if (host_info(name, .false., info, root) /= 0) info%kind = 0
-                if (info%kind /= KIND_FOLDER) call queue_report(queue, index, EVENT_CHANGED, name)
             case default
-                call queue_report(queue, index, EVENT_CHANGED, name)
+                if (host_info(name, .false., info, root) /= 0) info%kind = 0
+                ! a folder counts as modified (3) whenever something in it changes
+                if (head(2) /= 3 .or. info%kind /= KIND_FOLDER) &
+                    call queue_report(queue, index, EVENT_CHANGED, name, entry=info%kind)
             end select
             if (head(1) == 0) exit
             at = at + head(1)

@@ -73,11 +73,12 @@ contains
         call folder_close(folder, other)
     end subroutine watch
 
-    logical function comes(kind, name, not_this)
+    logical function comes(kind, name, not_this, entry)
         !! Whether this event arrives, and `not_this` does not before it.
         integer, intent(in) :: kind
         character(*), intent(in) :: name
         character(*), intent(in), optional :: not_this
+        integer, intent(in), optional :: entry
         type(event_t) :: event
         comes = .false.
         do
@@ -90,17 +91,18 @@ contains
             if (event%kind == kind .and. event%text == name .and. len(event%text) == len(name)) exit
         end do
         comes = .true.
+        if (present(entry)) comes = event%entry == entry .or. (event%entry == 0 .and. kind == EVENT_REMOVED)
     end function comes
 
     subroutine test_files()
         character(*), parameter :: NAME = 'a/b/new ' // UMLAUT // '.txt'
         call watch('tree', TREE)
         call file_write_all('tree/' // NAME, 'x', st, top)
-        call test_assert(suite, comes(EVENT_CHANGED, NAME), 'new file two folders below')
+        call test_assert(suite, comes(EVENT_CHANGED, NAME, entry=KIND_FILE), 'new file two folders below')
         call file_write_all('tree/' // NAME, 'more', st, top)
         call test_assert(suite, comes(EVENT_CHANGED, NAME), 'other contents')
         call file_remove('tree/' // NAME, st, top)
-        call test_assert(suite, comes(EVENT_REMOVED, NAME), 'removed file')
+        call test_assert(suite, comes(EVENT_REMOVED, NAME, entry=KIND_FILE), 'removed file')
         call file_write_all('tree/old', 'x', st, top)
         call test_assert(suite, comes(EVENT_CHANGED, 'old'), 'file at the top')
         call name_rename('tree/old', 'tree/a/other', st, top, top)
@@ -115,7 +117,7 @@ contains
         call file_write_all('tree/c/d/e/late', 'x', st, top)
         call test_assert(suite, comes(EVENT_CHANGED, 'c/d/e/late'), 'file in it later')
         call name_rename('outside/full', 'tree/full', st, top, top)
-        call test_assert(suite, comes(EVENT_CHANGED, 'full'), 'folder that was moved in')
+        call test_assert(suite, comes(EVENT_CHANGED, 'full', entry=KIND_FOLDER), 'folder that was moved in')
         call file_write_all('tree/full/deep/more', 'x', st, top)
         call test_assert(suite, comes(EVENT_CHANGED, 'full/deep/more'), 'file in it')
         call name_rename('tree/full', 'tree/moved', st, top, top)
@@ -124,7 +126,7 @@ contains
         call test_assert(suite, comes(EVENT_CHANGED, 'moved/deep/more', not_this='full/'), &
             'file in it has the new name')
         call folder_remove_tree('tree/moved', st, top)
-        call test_assert(suite, comes(EVENT_REMOVED, 'moved'), 'removed folder')
+        call test_assert(suite, comes(EVENT_REMOVED, 'moved', entry=KIND_FOLDER), 'removed folder')
     end subroutine test_folders
 
     subroutine test_without()
