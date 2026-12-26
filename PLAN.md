@@ -80,11 +80,12 @@ Order of the users. Each one deletes its own C in the same change:
 
 | Repository | C lines now | Replaced by |
 |---|---|---|
-| fx | 5,900 | files of the store. The rules of the store become Fortran |
+| fx | 4,870 | objects, leases and collection of the store. Action records, eviction and programs are done |
+| fortui | 3,270 | terminal, network, AppKit, choice of files. Programs and threads are done |
 | fo | none, done | |
 | dat, Forty | none, direct calls | files, programs with access lists |
 | fortweb | none, direct calls | network, waiting, watching, programs without `fork` |
-| fortmcp | 50 | waiting |
+| fortmcp | none, done | |
 
 Acceptance: the same tests pass for each group on every system that its first user supports today, for fx and fo also Windows, before
 this user changes. Among them: a started program with
