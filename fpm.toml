@@ -15,5 +15,18 @@ implicit-typing = false
 implicit-external = false
 source-form = "free"
 
+[preprocess]
+cpp.suffixes = ["F90"]
+
+# gfortran has no macro that names the operating system. The sources test these
+# with #ifdef and #ifndef only, since fpm does not read an #if with several terms.
+[features]
+platform.linux.preprocess.cpp.macros = ["FORTSTD_LINUX", "FORTSTD_POSIX"]
+platform.macos.preprocess.cpp.macros = ["FORTSTD_MACOS", "FORTSTD_POSIX"]
+platform.windows.preprocess.cpp.macros = ["FORTSTD_WINDOWS"]
+
+[profiles]
+default = ["platform"]
+
 [dev-dependencies]
 fortplate = { git = "https://github.com/lazy-fortran/fortplate.git", rev = "9c3e307d4c59d21b1376bb8cc80995b6ed425ae3" }
