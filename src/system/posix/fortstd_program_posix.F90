@@ -20,7 +20,7 @@ module fortstd_program_posix
     private
 
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
-        jobs_environment
+        jobs_environment, jobs_replace
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
 
     integer, parameter :: READ_END = 1, WRITE_END = 2
@@ -72,6 +72,14 @@ module fortstd_program_posix
             type(c_ptr), value :: environment
             integer(c_int) :: e
         end function c_spawn
+
+        function c_execve(file, arguments, environment) bind(C, name='execve') result(rc)
+            import :: c_int, c_char, c_ptr
+            character(kind=c_char), intent(in) :: file(*)
+            type(c_ptr), intent(in) :: arguments(*)
+            type(c_ptr), value :: environment
+            integer(c_int) :: rc
+        end function c_execve
 
         function c_actions_init(actions) bind(C, name='posix_spawn_file_actions_init') result(e)
             import :: c_int, c_int64_t
@@ -607,6 +615,21 @@ contains
         end if
         if (run%usage%peak_memory > 0) run%result%peak_memory = run%usage%peak_memory
     end function jobs_collect
+
+    integer(c_int) function jobs_replace(job) result(e)
+        type(job_t), intent(in) :: job
+        character(kind=c_char), allocatable, target :: argument_text(:), environment_text(:)
+        type(c_ptr), allocatable, target :: arguments(:), environment(:)
+        type(c_ptr) :: passed
+        call list_of_pointers(job%arguments, job%program, argument_text, arguments)
+        passed = own_environment()
+        if (allocated(job%environment)) then
+            call list_of_pointers(job%environment, buffer=environment_text, pointers=environment)
+            passed = c_loc(environment(1))
+        end if
+        e = c_execve(job%program // c_null_char, arguments, passed)
+        e = last_error()
+    end function jobs_replace
 
     integer(c_int) function jobs_stop(run, politely) result(e)
         type(program_t), intent(inout) :: run
