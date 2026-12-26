@@ -20,7 +20,7 @@ if(NOT TARGET fortrt::fortrt)
     set(FORTRT_INSTALL ${FORTSTD_INSTALL})
     FetchContent_Declare(fortrt
         GIT_REPOSITORY https://github.com/lazy-fortran/fortrt.git
-        GIT_TAG e1167f3a27f57d1eac3fa76c05376dac660ec9b8
+        GIT_TAG 017ad44c4b0311ecbdb28676af220da0d02407a0
     )
     FetchContent_MakeAvailable(fortrt)
 endif()
