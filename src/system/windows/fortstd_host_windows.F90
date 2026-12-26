@@ -19,7 +19,8 @@ module fortstd_host_windows
         host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program, host_parent_id, host_process_identity, host_processor, host_catch_stop, &
-        host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, wide, narrow
+        host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, wide, narrow, &
+        host_set_handle_permissions, host_sync_disk, host_name_key
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
     integer(HND), parameter :: INVALID = -1
@@ -159,7 +160,7 @@ module fortstd_host_windows
             import :: HND, DW, c_int, c_int64_t
             integer(HND), value :: h
             integer(c_int), value :: class
-            integer(c_int64_t), intent(in) :: info
+            integer(c_int64_t), intent(in) :: info(*)
             integer(DW), value :: size
             integer(c_int) :: ok
         end function w_set_info
@@ -209,6 +210,15 @@ module fortstd_host_windows
             integer(WC), intent(in) :: name(*)
             integer(DW) :: attributes
         end function w_get_attributes
+
+        function w_map(locale, flags, text, n, mapped, size) bind(C, name='LCMapStringW') result(m)
+            import :: DW, WC, c_int
+            integer(DW), value :: locale, flags
+            integer(WC), intent(in) :: text(*)
+            integer(c_int), value :: n, size
+            integer(WC), intent(inout) :: mapped(*)
+            integer(c_int) :: m
+        end function w_map
 
         function w_set_attributes(name, attributes) bind(C, name='SetFileAttributesW') result(ok)
             import :: DW, WC, c_int
@@ -669,10 +679,46 @@ contains
         e = outcome(w_flush(int(handle, HND)))
     end function host_sync
 
+    integer(c_int) function host_sync_disk(folder) result(e)
+        type(folder_t), intent(in) :: folder
+        e = ERR_NOT_SUPPORTED
+    end function host_sync_disk
+
+    integer(c_int) function host_name_key(name, key) result(e)
+        !! Upper case, and an error for names that Windows gives to devices or
+        !! would change.
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: key
+        integer(DW), parameter :: INVARIANT = 127, UPPERCASE = 512
+        character(*), parameter :: DEVICES = ' CON PRN AUX NUL '
+        integer(WC), allocatable :: w(:), upper(:)
+        character(len=:), allocatable :: stem
+        integer :: k
+        key = ''
+        e = ERR_INVALID_NAME
+        if (len(name) == 0) return
+        if (scan(name(len(name):), '. ') > 0 .or. scan(name, '<>:"/\|?*') > 0) return
+        do k = 1, len(name)
+            if (iachar(name(k:k)) < 32) return
+        end do
+        w = wide(name)
+        if (size(w) < 2) return
+        allocate (upper(size(w)))
+        if (w_map(INVARIANT, UPPERCASE, w, int(size(w), c_int), upper, int(size(w), c_int)) == 0) return
+        call narrow(upper(:size(upper) - 1), key)
+        stem = key(1:scan(key // '.', '.') - 1)
+        if (len(stem) == 3) then
+            if (index(DEVICES, ' ' // stem // ' ') > 0) return
+        else if (len(stem) == 4) then
+            if ((stem(1:3) == 'COM' .or. stem(1:3) == 'LPT') .and. scan(stem(4:4), '123456789') > 0) return
+        end if
+        e = 0
+    end function host_name_key
+
     integer(c_int) function host_resize(handle, size) result(e)
         integer(int64), intent(in) :: handle, size
         integer(c_int), parameter :: END_OF_FILE = 6
-        e = outcome(w_set_info(int(handle, HND), END_OF_FILE, int(size, c_int64_t), 8_DW))
+        e = outcome(w_set_info(int(handle, HND), END_OF_FILE, [int(size, c_int64_t)], 8_DW))
     end function host_resize
 
     integer(c_int) function host_lock(handle, exclusive, wait) result(e)
@@ -796,6 +842,17 @@ contains
             attributes = ior(attributes, ATTR_READONLY)
         e = outcome(w_set_attributes(path, attributes))
     end function host_set_permissions
+
+    integer(c_int) function host_set_handle_permissions(handle, permissions) result(e)
+        integer(int64), intent(in) :: handle
+        integer, intent(in) :: permissions
+        integer(c_int), parameter :: BASIC = 0
+        integer(DW), parameter :: ATTR_NORMAL = 128
+        integer(c_int64_t) :: info(5)
+        info = 0                        ! times that are 0 stay
+        info(5) = merge(ATTR_READONLY, ATTR_NORMAL, iand(permissions, int(o'222')) == 0)
+        e = outcome(w_set_info(int(handle, HND), BASIC, info, 40_DW))
+    end function host_set_handle_permissions
 
     integer(c_int) function host_set_modified(name, time, at) result(e)
         character(*), intent(in) :: name

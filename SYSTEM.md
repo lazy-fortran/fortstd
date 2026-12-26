@@ -43,8 +43,8 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | Group | Operations |
 |---|---|
 | system | name, abilities, processor, number of cores, memory, page size, user number, number and identity of a process |
-| file | open, close, read at position, write at position, both also from and to the memory of any variable, map into memory for reading, make permanent, state, change size, set permissions and time, lock, ownership, read whole, replace whole, copy, also with common blocks |
-| folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
+| file | open, close, read at position, write at position, both also from and to the memory of any variable, map into memory for reading, make permanent, state, change size, set permissions and time, lock, ownership, read whole, replace whole, copy, also with common blocks, make a whole disk permanent at once (Linux) |
+| folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, compare names as the system does, free space, temporary folder. Planned: hard link |
 | program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, become another program, own file, arguments and environment in UTF-8, notice a request to stop. Planned: access and limits |
 | threads | loop over independent items in several threads, number of threads that a loop is worth, work in the background, lock |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
