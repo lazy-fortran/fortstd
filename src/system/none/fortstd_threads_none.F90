@@ -1,4 +1,7 @@
 module fortstd_threads_none
+#ifdef FORTSTD_SERIAL
+#define FORTSTD_NO_THREADS
+#endif
 #ifdef FORTSTD_WEB
 #define FORTSTD_NO_THREADS
 #endif
@@ -8,7 +11,7 @@ module fortstd_threads_none
 #endif
 #endif
 #ifdef FORTSTD_NO_THREADS
-    !! A system without threads. The claim is never given, so that every loop
+    !! A system without threads or a build with FORTSTD_SERIAL. The claim is never given, so that every loop
     !! runs in its caller.
     use iso_c_binding, only: c_int, c_ptr, c_funptr
     use iso_fortran_env, only: int64

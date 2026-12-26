@@ -1,5 +1,6 @@
 module fortstd_threads_windows
 #ifdef FORTSTD_WINDOWS
+#ifndef FORTSTD_SERIAL
     !! Threads of Windows.
     use iso_c_binding
     use iso_fortran_env, only: int64
@@ -122,5 +123,6 @@ contains
         host_in_openmp = in_parallel() /= 0
     end function host_in_openmp
 
+#endif
 #endif
 end module fortstd_threads_windows

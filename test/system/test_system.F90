@@ -225,7 +225,7 @@ contains
         call file_map(file, map, st)
         call test_assert(suite, st%ok(), 'map a file', message(st))
         call file_close(file, st)
-        bytes = [spread(0_int8, 1, 3), transfer(field, bytes)]
+        bytes = [spread(0_int8, 1, 3), transfer(field, [0_int8])]
         call test_assert_equal_int(suite, size(bytes), size(map%bytes), 'size of a mapped file')
         call test_assert(suite, all(map%bytes == bytes), 'content of a mapped file, also after closing')
         call file_unmap(map, st)

@@ -103,6 +103,7 @@ call parallel_do(step, n, threads, c_loc(state))   ! call step(item, thread, con
 
 `step` is a module procedure, and thread t takes the items t, t + threads and so on. A loop inside another one stays in its thread, and
 `parallel_threads` returns 1 in a parallel region of OpenMP. So libraries that call each other never use more threads than there are cores.
+A build with the macro `FORTSTD_SERIAL` needs no threads of the system and runs every loop in its caller.
 
 `follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
 Files and folders created with rights for their owner only, such as 600, are closed to all others on Windows too, except the system and administrators.
