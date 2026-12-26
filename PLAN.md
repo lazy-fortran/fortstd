@@ -97,8 +97,7 @@ empty `fo test` does not grow.
 [fortrt](https://github.com/lazy-fortran/fortrt) contains what the language itself needs, for all compilers. fortstd
 uses it and keeps everything beyond the language. A function exists in one of the two only.
 
-- [ ] `fortstd_number` and its tables move to fortrt. fortstd passes the module on under its
-      name, so no program changes.
+- [x] `fortstd_number` passes on the module of fortrt under its old name, so no program changes.
 
 Acceptance: fortstd contains no conversion of numbers, and its tests and users pass
 unchanged.

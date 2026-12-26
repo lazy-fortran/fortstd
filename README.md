@@ -2,7 +2,7 @@
 
 The base library of the lazy-fortran packages: strings, byte buffers,
 containers, errors, JSON, XML, command lines, hashing, C interface helpers and a
-test framework, in standard Fortran with no dependencies (one small C file
+test framework, in standard Fortran with no dependency but [fortrt](https://github.com/lazy-fortran/fortrt) (one small C file
 gives SHA-256 its hardware instructions). It builds with
 gfortran and LFortran, so the same code runs natively and in WebAssembly.
 
@@ -39,6 +39,6 @@ Packages use it through fpm or CMake (`fortstd::fortstd`, with `find_package` or
 
 Regenerate `src/gen` after a template change with
 `fortplate expand src/gen template/*.f90t`. `test_fortstd` fails while
-`src/gen` is out of date. `tools/powers_of_ten.py` writes the table of `fortstd_number`.
+`src/gen` is out of date.
 
 fortstd is MIT licensed ([LICENSE](LICENSE)).

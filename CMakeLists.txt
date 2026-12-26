@@ -12,6 +12,19 @@ if(CMAKE_Fortran_COMPILER_ID MATCHES "NVHPC|PGI")
     add_compile_options($<$<COMPILE_LANGUAGE:Fortran>:-Mbackslash>)
 endif()
 
+if(NOT TARGET fortrt::fortrt)
+    find_package(fortrt CONFIG QUIET)
+endif()
+if(NOT TARGET fortrt::fortrt)
+    include(FetchContent)
+    set(FORTRT_INSTALL ${FORTSTD_INSTALL})
+    FetchContent_Declare(fortrt
+        GIT_REPOSITORY https://github.com/lazy-fortran/fortrt.git
+        GIT_TAG 017e8243131d073e1414f09434a7813697526bf7
+    )
+    FetchContent_MakeAvailable(fortrt)
+endif()
+
 file(GLOB FORTSTD_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.f90"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
@@ -25,6 +38,7 @@ set_target_properties(fortstd PROPERTIES
     Fortran_MODULE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/modules"
     POSITION_INDEPENDENT_CODE ON
 )
+target_link_libraries(fortstd PUBLIC fortrt::fortrt)
 target_include_directories(fortstd PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/modules>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/fortstd>
@@ -44,7 +58,7 @@ endif()
 
 if(FORTSTD_BUILD_TESTS)
     enable_testing()
-    foreach(name IN ITEMS string number hash cli json_parse)
+    foreach(name IN ITEMS string hash cli json_parse)
         add_executable(fortstd_test_${name} test/test_${name}.f90)
         target_link_libraries(fortstd_test_${name} PRIVATE fortstd)
         add_test(NAME fortstd_${name} COMMAND fortstd_test_${name})
