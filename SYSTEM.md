@@ -154,6 +154,8 @@ test/system/                       one set of tests for all
 - Watching: `inotify` tells changes of single folders, so fortstd adds every folder below, and it asks the folder above for the end of the watched one.
   macOS calls a Fortran procedure on a thread of its own, which writes to a pipe. Its library is loaded while the program runs, since fpm cannot link it on macOS only.
 - The systems cannot tell reliably whether a file is new or has other contents, so both are `EVENT_CHANGED`.
+- Windows does not tell other attributes of folders. macOS repeats earlier changes of a file with each event,
+  so other attributes of a file that is new or was just written are reported there without being asked for.
 - Windows measures a program with its descendants through its job object. Wine does not, so consumption is 0 there.
 - `get_command_argument` of gfortran gives the code page of the system on Windows. `program_arguments` gives UTF-8.
 - The error number is read directly after each call, through `__errno_location` on Linux and `__error` on macOS.

@@ -17,9 +17,9 @@ module fortstd_watch_posix
     public :: watch_begin, watch_take, watch_end
 
 #ifdef FORTSTD_LINUX
-    integer(c_int32_t), parameter :: IN_MODIFY = 2, IN_MOVED_FROM = 64, IN_MOVED_TO = 128, &
+    integer(c_int32_t), parameter :: IN_MODIFY = 2, IN_ATTRIB = 4, IN_MOVED_FROM = 64, IN_MOVED_TO = 128, &
         IN_CREATE = 256, IN_DELETE = 512, IN_OVERFLOW = 16384, IN_IGNORED = 32768, IN_ISDIR = int(z'40000000', c_int32_t)
-    integer(c_int32_t), parameter :: CONTENTS = IN_MODIFY + IN_MOVED_FROM + IN_MOVED_TO + IN_CREATE + IN_DELETE
+    integer(c_int32_t), parameter :: WATCHED = IN_MODIFY + IN_ATTRIB + IN_MOVED_FROM + IN_MOVED_TO + IN_CREATE + IN_DELETE
     integer(c_int), parameter :: NONBLOCK_CLOEXEC = 2048 + 524288
     integer(c_int), parameter :: ENOENT = 2, EACCES = 13, ENOTDIR = 20
     integer, parameter :: HEAD = 16
@@ -48,7 +48,7 @@ module fortstd_watch_posix
 #endif
 #ifdef FORTSTD_MACOS
     integer(c_int32_t), parameter :: LOST = 1 + 2 + 4 + 8, ROOT_CHANGED = 32, MOUNTED = 64 + 128, &
-        ITEM_CHANGED = 256 + 512 + 2048 + 4096, IS_FILE = 65536, IS_FOLDER = 131072
+        ITEM_CHANGED = 256 + 512 + 2048 + 4096, ITEM_ATTRIBUTES = 1024 + 16384, IS_FILE = 65536, IS_FOLDER = 131072
     integer(c_int32_t), parameter :: STREAM_FLAGS = 2 + 4 + 16  ! first event at once, root, single files
     integer(c_int64_t), parameter :: SINCE_NOW = -1
     real(c_double), parameter :: LATENCY = 0.05_c_double        ! seconds in which events are collected
@@ -216,7 +216,7 @@ contains
         if (host_read_link(trim(own), whole) /= 0) return
         slash = scan(whole, '/', back=.true.)
         if (slash == 0 .or. slash == len(whole)) return
-        number = c_inotify_add(int(queue%watcher, c_int), whole(1:slash) // c_null_char, CONTENTS)
+        number = c_inotify_add(int(queue%watcher, c_int), whole(1:slash) // c_null_char, WATCHED)
         if (number > 0) call enter(queue, number, queue%sources(index)%id, .true., whole(slash + 1:))
     end subroutine look_above
 
@@ -325,7 +325,7 @@ contains
         e = host_open_folder(merge_name('.', name), folder, root)
         if (e == 0) then
             write (path, '(a,i0,a)') '/proc/self/fd/', folder%handle, c_null_char
-            number = c_inotify_add(int(queue%watcher, c_int), path, CONTENTS)
+            number = c_inotify_add(int(queue%watcher, c_int), path, WATCHED)
             if (number < 0) e = last_error()
             if (e == 0) then
                 call enter(queue, number, queue%sources(index)%id, .false., name)
@@ -395,7 +395,7 @@ contains
                 do k = 1, size(entries)
                     if (iand(record(2), IN_IGNORED) /= 0) then
                         call leave(queue, entries(k))
-                    else if (length > 0) then
+                    else
                         call one(queue%watched(entries(k)), record(2))
                     end if
                 end do
@@ -463,7 +463,11 @@ contains
                 call queue_report(queue, i, EVENT_CLOSED, '')
                 return
             end if
-            whole = merge_name(name, entry%name)
+            ! The folder above tells the attributes of all folders but the first.
+            if (length == 0 .and. entry%name /= '') return
+            if (iand(mask, IN_ATTRIB) /= 0 .and. .not. queue%sources(i)%attributes) return
+            whole = name
+            if (entry%name /= '') whole = merge_name(name, entry%name)
             if (is_without(queue%sources(i)%without, whole)) return
             kind = merge(KIND_FOLDER, KIND_FILE, iand(mask, IN_ISDIR) /= 0)
             if (removed) then
@@ -472,7 +476,7 @@ contains
                 return
             end if
             call queue_report(queue, i, EVENT_CHANGED, whole, entry=kind)
-            if (iand(mask, IN_ISDIR) == 0 .or. .not. queue%sources(i)%below) return
+            if (iand(mask, IN_ISDIR) == 0 .or. iand(mask, IN_ATTRIB) /= 0 .or. .not. queue%sources(i)%below) return
             call fail_with(i, cover(queue, i, whole, .true.))
         end subroutine one
     end subroutine watch_take
@@ -668,6 +672,7 @@ contains
             character(len=:), allocatable :: name
             type(file_info_t) :: info
             integer :: n_root, last, kind
+            logical :: attributes
             n_root = len(queue%sources(index)%root)
             if (iand(flags, ROOT_CHANGED) /= 0) then
                 queue%sources(index)%gone = host_info(queue%sources(index)%root, .false., info) /= 0
@@ -683,9 +688,10 @@ contains
                 if (path(1:n_root + 1) == queue%sources(index)%root // '/') name = path(n_root + 2:last)
             end if
             if (.not. queue%sources(index)%below .and. scan(name, '/') > 0) return
+            attributes = queue%sources(index)%attributes .and. iand(flags, ITEM_ATTRIBUTES) /= 0
             if (iand(flags, LOST + MOUNTED) /= 0) then
                 call queue_report(queue, index, EVENT_RESCAN, name)
-            else if (iand(flags, ITEM_CHANGED) /= 0 .and. name /= '') then
+            else if ((iand(flags, ITEM_CHANGED) /= 0 .and. name /= '') .or. attributes) then
                 ! Flags of several events come together, so look what is true now.
                 if (host_info(path(1:last), .false., info) == 0) then
                     call queue_report(queue, index, EVENT_CHANGED, name, entry=info%kind)

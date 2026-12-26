@@ -870,8 +870,9 @@ contains
         do step = 1, queue%n
             k = modulo(queue%last + step - 1, queue%n) + 1
             if (fds(k)%revents == 0 .and. queue%sources(k)%handle /= NO_HANDLE) cycle
+            ! What the others had may be gone after this step.
             call advance(queue, k, buffer, event)
-            if (event%kind /= EVENT_NONE .or. queue%n_ready > 0) return
+            return
         end do
     end function queue_take
 
