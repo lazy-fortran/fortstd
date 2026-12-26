@@ -20,6 +20,9 @@ module fortstd_threads_none
     private
 
     public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
+    public :: host_lock_take, host_lock_give, LOCK_START
+
+    integer(int64), parameter :: LOCK_START(16) = 0
 
 contains
 
@@ -34,6 +37,14 @@ contains
     subroutine host_thread_join(thread)
         integer(int64), intent(in) :: thread
     end subroutine host_thread_join
+
+    subroutine host_lock_take(lock)
+        integer(int64), intent(inout) :: lock(16)
+    end subroutine host_lock_take
+
+    subroutine host_lock_give(lock)
+        integer(int64), intent(inout) :: lock(16)
+    end subroutine host_lock_give
 
     logical function host_claim()
         host_claim = .false.

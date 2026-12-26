@@ -46,7 +46,7 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | file | open, close, read at position, write at position, both also from and to the memory of any variable, map into memory for reading, make permanent, state, change size, set permissions and time, lock, ownership, read whole, replace whole, copy, also with common blocks |
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
 | program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, become another program, own file, arguments and environment in UTF-8, notice a request to stop. Planned: access and limits |
-| threads | loop over independent items in several threads, number of threads that a loop is worth |
+| threads | loop over independent items in several threads, number of threads that a loop is worth, work in the background, lock |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
@@ -105,6 +105,10 @@ call parallel_do(step, n, threads, c_loc(state))   ! call step(item, thread, con
 `step` is a module procedure, and thread t takes the items t, t + threads and so on. A loop inside another one stays in its thread, and
 `parallel_threads` returns 1 in a parallel region of OpenMP. So libraries that call each other never use more threads than there are cores.
 A build with the macro `FORTSTD_SERIAL` needs no threads of the system and runs every loop in its caller.
+
+`background_start(background, work, context)` calls `work(context)` in a thread of its own, for a program that must answer its user meanwhile. `background_done` asks
+whether it has returned, `background_wait` waits for it. Data that both use belong between `lock_take` and `lock_give`. Without threads the work is done before
+`background_start` returns.
 
 `follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
 Files and folders created with rights for their owner only, such as 600, are closed to all others on Windows too, except the system and administrators.

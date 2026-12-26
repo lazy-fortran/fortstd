@@ -2,7 +2,7 @@ module loops
     !! The loops of the test, since the steps have to be module procedures.
     use iso_c_binding, only: c_ptr, c_loc, c_f_pointer
     use iso_fortran_env, only: int64
-    use fortstd_parallel, only: parallel_do
+    use fortstd_parallel, only: parallel_do, lock_t, lock_take, lock_give
     use fortstd_system, only: time_steady, time_sleep
     implicit none
 
@@ -13,7 +13,45 @@ module loops
         type(table_t), pointer :: inner => null()
     end type table_t
 
+    type :: shared_t
+        type(lock_t) :: lock
+        integer :: count = 0
+        logical :: go = .false., seen = .false.
+    end type shared_t
+
 contains
+
+    subroutine answer(context)
+        !! Waits for the starter, which only another thread can do.
+        type(c_ptr), intent(in) :: context
+        type(shared_t), pointer :: shared
+        integer(int64) :: deadline
+        call c_f_pointer(context, shared)
+        deadline = time_steady() + 5000000000_int64
+        do while (.not. shared%seen .and. time_steady() < deadline)
+            call lock_take(shared%lock)
+            shared%seen = shared%go
+            call lock_give(shared%lock)
+            call time_sleep(1000000_int64)
+        end do
+        call time_sleep(100000000_int64)
+        shared%count = 7
+    end subroutine answer
+
+    subroutine count_up(item, thread, context)
+        !! Reads and writes far enough apart for others to come in between.
+        integer(int64), intent(in) :: item
+        integer, intent(in) :: thread
+        type(c_ptr), intent(in) :: context
+        type(shared_t), pointer :: shared
+        integer :: before
+        call c_f_pointer(context, shared)
+        call lock_take(shared%lock)
+        before = shared%count
+        call time_sleep(100000_int64)
+        shared%count = before + 1
+        call lock_give(shared%lock)
+    end subroutine count_up
 
     subroutine note(item, thread, context)
         integer(int64), intent(in) :: item
@@ -56,7 +94,8 @@ program test_parallel
     !! as those of the others.
     use iso_c_binding, only: c_loc
     use iso_fortran_env, only: int64
-    use fortstd_parallel, only: parallel_do, parallel_threads
+    use fortstd_parallel, only: parallel_do, parallel_threads, background_t, background_start, &
+        background_done, background_wait, lock_take, lock_give
     use fortstd_status, only: status_t
     use fortstd_system, only: system_can, system_cores, system_set_variable, CAN_USE_THREADS
     use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
@@ -68,6 +107,8 @@ program test_parallel
     type(test_suite_t) :: suite
     type(status_t) :: st
     type(table_t), target :: table, inner
+    type(shared_t), target :: shared
+    type(background_t) :: background
     integer :: k, threads
 
     call test_suite_init(suite, 'fortstd_parallel')
@@ -104,6 +145,30 @@ program test_parallel
     table = table_t()
     call parallel_do(note, MANY, 4, c_loc(table))
     call test_assert_equal_int(suite, threads, maxval(table%thread), 'threads again after a nested loop')
+
+    call parallel_do(count_up, 200_int64, 4, c_loc(shared))
+    call test_assert_equal_int(suite, 200, shared%count, 'nobody comes between under a lock')
+
+    call test_assert(suite, background_done(background), 'done without any work')
+    if (threads > 1) then
+        call background_start(background, answer, c_loc(shared))
+        call test_assert(suite, .not. background_done(background), 'the starter goes on')
+        call lock_take(shared%lock)
+        shared%go = .true.
+        call lock_give(shared%lock)
+        do while (.not. background_done(background))
+            call time_sleep(1000000_int64)
+        end do
+        call test_assert(suite, shared%seen .and. shared%count == 7, 'done after the last statement')
+        call background_wait(background)
+        shared%count = 0
+        call background_start(background, answer, c_loc(shared))
+    else
+        shared%go = .true.
+        call background_start(background, answer, c_loc(shared))
+    end if
+    call background_wait(background)
+    call test_assert_equal_int(suite, 7, shared%count, 'waited for the work')
 
     call system_set_variable('OMP_NUM_THREADS', status=st)
     call test_assert_equal_int(suite, merge(system_cores(), 1, system_can(CAN_USE_THREADS)), &

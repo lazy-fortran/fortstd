@@ -9,10 +9,12 @@ module fortstd_threads_windows
     private
 
     public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
+    public :: host_lock_take, host_lock_give, LOCK_START
 
     integer, parameter :: DW = c_int32_t, HND = c_intptr_t
     integer(c_size_t), parameter :: STACK = 8388608
     integer(DW), parameter :: RESERVE_STACK = int(z'10000', DW), FOREVER = -1
+    integer(c_int64_t), parameter :: LOCK_START(16) = 0
     integer(c_intptr_t), target, save :: claim = 0       ! SRWLOCK
 
     abstract interface
@@ -50,6 +52,11 @@ module fortstd_threads_windows
             integer(HND), value :: h
             integer(c_int) :: ok
         end function w_close
+
+        subroutine w_lock(lock) bind(C, name='AcquireSRWLockExclusive')
+            import :: c_ptr
+            type(c_ptr), value :: lock
+        end subroutine w_lock
 
         function w_try_lock(lock) bind(C, name='TryAcquireSRWLockExclusive') result(ok)
             import :: c_ptr, c_signed_char
@@ -99,6 +106,16 @@ contains
         ignored = w_wait(int(thread, HND), FOREVER)
         ignored = w_close(int(thread, HND))
     end subroutine host_thread_join
+
+    subroutine host_lock_take(lock)
+        integer(c_int64_t), intent(inout), target :: lock(16)
+        call w_lock(c_loc(lock))
+    end subroutine host_lock_take
+
+    subroutine host_lock_give(lock)
+        integer(c_int64_t), intent(inout), target :: lock(16)
+        call w_unlock(c_loc(lock))
+    end subroutine host_lock_give
 
     logical function host_claim()
         !! Whether nobody holds the claim. It then belongs to the caller.
