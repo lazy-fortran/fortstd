@@ -33,6 +33,9 @@ Status: D1 and D2 (strings, builder, UTF-8 with case folding and search,
 bytes, status, vectors, hash maps, stable sort) are done. The library builds
 with gfortran and LFortran. [PLAN.md](PLAN.md) gives the delivery order.
 
+Packages use it through fpm or CMake (`fortstd::fortstd`, with `find_package` or
+`FetchContent`).
+
 Regenerate `src/gen` after a template change with
 `fortplate expand src/gen template/*.f90t`. `test_fortstd` fails while
 `src/gen` is out of date.
