@@ -94,7 +94,7 @@ macOS is a full host for development and daily use, on Apple's processors only. 
   for `open`, as measured, likewise for `fcntl` and `ioctl`, and five for `openat`. Standard Fortran does not cover such calls. Where another function exists, it is used. The rest has a declaration
   of its own for macOS and a test of the result with every compiler. Linux keeps the plain declaration.
 - **Records and constants** of the C library differ from Linux. Each system has its own file with them. A small C program in the tests
-  compares sizes, positions and values with the headers of the system. Later [fortcc](https://github.com/lazy-fortran/logos/blob/main/design/C.md) does this.
+  compares sizes, positions and values with the headers of the system. Later the [C mode of ffc](https://github.com/lazy-fortran/logos/blob/main/design/C.md) does this.
 
 Untrusted programs run on macOS in a virtual machine with the hypervisor of the system, later with Logos as its kernel.
 
