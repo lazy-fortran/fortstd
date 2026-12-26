@@ -235,6 +235,16 @@ contains
             call file_info(base, info, st)
             call test_assert(suite, info%device == device, 'device number as in C programs', text)
         end if
+        if (system_name() == 'windows') then
+            call file_write_all('hidden.txt', '', st)
+            call execute_command_line('attrib +h hidden.txt')
+            call file_info('hidden.txt', info, st)
+            call test_assert(suite, info%hidden, 'a hidden file', message(st))
+            call execute_command_line('attrib -h hidden.txt')
+            call file_info('hidden.txt', info, st)
+            call test_assert(suite, st%ok() .and. .not. info%hidden, 'no longer hidden', message(st))
+            call file_remove('hidden.txt', st)
+        end if
         call file_write_all('script', '#!/bin/sh', st, top, permissions=int(o'644'))
         call test_assert(suite, .not. file_is_program('script', top), 'a text is no program')
         if (system_can(CAN_SET_PERMISSIONS)) then
