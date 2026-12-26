@@ -7,6 +7,11 @@ include(CMakePackageConfigHelpers)
 option(FORTSTD_BUILD_TESTS "Build fortstd tests" ${PROJECT_IS_TOP_LEVEL})
 option(FORTSTD_INSTALL "Install fortstd and its package files" ${PROJECT_IS_TOP_LEVEL})
 
+# nvfortran reads a backslash in a string as an escape unless told otherwise.
+if(CMAKE_Fortran_COMPILER_ID MATCHES "NVHPC|PGI")
+    add_compile_options($<$<COMPILE_LANGUAGE:Fortran>:-Mbackslash>)
+endif()
+
 file(GLOB FORTSTD_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.f90"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
