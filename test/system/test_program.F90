@@ -507,6 +507,8 @@ contains
         type(program_result_t) :: result
         integer(c_int) :: rc, status
         integer(int64) :: before
+        type(file_t) :: lock
+        character(len=:), allocatable :: name
         rc = c_prctl(ADOPT, 1_c_long, 0_c_long, 0_c_long, 0_c_long)
         call test_assert(suite, rc == 0, 'adopt orphans')
         before = time_steady()
@@ -514,6 +516,21 @@ contains
         call test_assert(suite, st%ok() .and. result%exit_code == 0, 'a program with an orphan', message(st))
         call test_assert(suite, time_steady() - before < SECOND * 9 / 10, 'nothing waits for it')
         call test_assert(suite, c_waitpid(-1_c_int, status, NO_WAIT) <= 0, 'it is collected')
+        ! Nobody asks for the result of its program, which ended with it.
+        name = base // '/lock of a dead'
+        call program_run(self_as('crash with lock', name, base // '/adopted too'), result, st, limit=20 * SECOND)
+        call test_assert(suite, result%exit_code /= 0 .and. .not. result%timed_out, 'a program with a lock crashes', message(st))
+        call file_open(lock, name, OPEN_READ_WRITE, st)
+        before = time_steady()
+        do
+            call file_lock(lock, st, wait=.false.)
+            if (st%ok() .or. time_steady() - before > 5 * SECOND) exit
+            call time_sleep(SECOND / 1000)
+        end do
+        call test_assert(suite, st%ok(), 'an ended process does not hold it', message(st))
+        call file_close(lock, st)
+        do while (c_waitpid(-1_c_int, status, NO_WAIT) > 0)
+        end do
         rc = c_prctl(ADOPT, 0_c_long, 0_c_long, 0_c_long, 0_c_long)
     end subroutine test_adopted
 #endif

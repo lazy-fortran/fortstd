@@ -29,7 +29,7 @@ module fortstd_family_posix
     integer(c_int), parameter :: SIGSTOP = 19
 #endif
 #ifdef FORTSTD_MACOS
-    integer(c_int), parameter :: SIGSTOP = 17
+    integer(c_int), parameter :: SIGSTOP = 17, ABOUT_PROCESS = 3
 #endif
 
     interface
@@ -60,6 +60,14 @@ module fortstd_family_posix
             integer(c_int), intent(inout) :: children(*)
             integer(c_int) :: n
         end function c_children
+
+        function c_process_facts(pid, what, detail, facts, size) bind(C, name='proc_pidinfo') result(n)
+            import :: c_int, c_int64_t
+            integer(c_int), value :: pid, what, size
+            integer(c_int64_t), value :: detail
+            integer(c_int64_t), intent(out) :: facts(*)
+            integer(c_int) :: n
+        end function c_process_facts
 
         function c_all_processes(numbers, size) bind(C, name='proc_listallpids') result(n)
             import :: c_int
@@ -103,20 +111,41 @@ contains
         rc = c_kill(-leader, SIGKILL)
         do turn = 1, 1000
             call session_members(leader, is_brief, members)
-            alone = size(members) == 0
-            if (alone) return
+            alone = .true.
             do k = 1, size(members)
                 rc = c_kill(members(k), SIGKILL)
+                if (is_there(members(k))) alone = .false.
                 ! Linux gives orphans to a caller that asked for them.
                 rc = c_wait4(members(k), status, WNOHANG, usage)
             end do
+            if (alone) return
             call time_sleep(1000000_int64)
         end do
     end subroutine session_end
 
     logical function is_there(pid)
+        !! An ended process uses nothing, but it keeps its number until its
+        !! parent asks for the result, which some parents never do.
         integer(c_int), intent(in) :: pid
+#ifdef FORTSTD_LINUX
+        type(status_t) :: status
+        character(len=:), allocatable :: text
+        integer :: k
+#endif
+#ifdef FORTSTD_MACOS
+        integer(c_int64_t) :: facts(17)
+#endif
         is_there = c_kill(pid, 0_c_int) == 0
+        if (.not. is_there) return
+#ifdef FORTSTD_LINUX
+        call file_read_all(process_file(pid, 'stat'), text, status)
+        ! The name of the program in parentheses comes before the state.
+        k = index(text, ') ', back=.true.) + 2
+        if (status%ok() .and. len(text) >= k) is_there = scan(text(k:k), 'ZX') == 0
+#endif
+#ifdef FORTSTD_MACOS
+        is_there = c_process_facts(pid, ABOUT_PROCESS, 0_c_int64_t, facts, 136_c_int) > 0
+#endif
     end function is_there
 
     subroutine session_members(leader, is_brief, members)
