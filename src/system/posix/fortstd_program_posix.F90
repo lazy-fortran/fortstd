@@ -634,10 +634,11 @@ contains
     integer(c_int) function jobs_stop(run, politely) result(e)
         type(program_t), intent(inout) :: run
         logical, intent(in) :: politely
+        integer(c_int), allocatable :: family(:)
         integer(c_int) :: pid
         pid = int(run%handle, c_int)
         e = 0
-        if (.not. politely .and. .not. run%leave_descendants) call family_kill(pid)
+        if (.not. politely .and. .not. run%leave_descendants) call family_kill(pid, family)
         if (run%group /= NO_HANDLE) pid = -pid
         if (c_kill(pid, merge(SIGTERM, SIGKILL, politely)) /= 0) e = last_error()
         ! macOS refuses a group that has only ended members

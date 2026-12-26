@@ -30,6 +30,7 @@ module fortstd_family_posix
 #endif
 #ifdef FORTSTD_MACOS
     integer(c_int), parameter :: SIGSTOP = 17, ABOUT_PROCESS = 3
+    integer(c_int64_t), parameter :: WITH_ENDED = 1, HAS_ENDED = 5
 #endif
 
     interface
@@ -80,11 +81,11 @@ module fortstd_family_posix
 
 contains
 
-    subroutine family_kill(pid)
+    subroutine family_kill(pid, family)
         !! Everything below it is collected first, while nobody can end or start
         !! another. That also finds descendants with a session of their own.
         integer(c_int), intent(in) :: pid
-        integer(c_int), allocatable :: family(:)
+        integer(c_int), allocatable, intent(out) :: family(:)
         integer(c_int) :: rc
         integer :: k
         allocate (family(0))
@@ -95,6 +96,7 @@ contains
             rc = c_kill(family(k), SIGKILL)
         end do
         rc = c_kill(pid, SIGKILL)
+        call append(family, pid)
     end subroutine family_kill
 
     subroutine session_end(leader, is_brief, alone)
@@ -144,7 +146,10 @@ contains
         if (status%ok() .and. len(text) >= k) is_there = scan(text(k:k), 'ZX') == 0
 #endif
 #ifdef FORTSTD_MACOS
-        is_there = c_process_facts(pid, ABOUT_PROCESS, 0_c_int64_t, facts, 136_c_int) > 0
+        facts = 0
+        ! Without WITH_ENDED a process is missing here before it closes its files.
+        is_there = c_process_facts(pid, ABOUT_PROCESS, WITH_ENDED, facts, 136_c_int) > 0
+        if (is_there) is_there = ishft(facts(1), -32) /= HAS_ENDED
 #endif
     end function is_there
 

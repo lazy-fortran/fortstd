@@ -247,6 +247,7 @@ contains
 
     subroutine guard_run()
         integer(c_int), target :: messages(2, 512)
+        integer(c_int), allocatable :: killed(:), family(:)
         integer(c_int) :: rc
         integer(c_size_t) :: got
         integer :: k
@@ -268,8 +269,10 @@ contains
                 end select
             end do
         end do
+        allocate (killed(0))
         do k = 1, size(programs, 2)
-            call family_kill(programs(1, k))
+            call family_kill(programs(1, k), family)
+            killed = [killed, family]
         end do
         ! Whoever waits for a lock that is held here relies on their end.
         do
@@ -279,10 +282,9 @@ contains
                     call session_end(programs(1, k), .false., ended)
                     if (.not. ended) exit
                 end if
-                ended = .not. is_there(programs(1, k))
-                if (.not. ended) exit
             end do
-            if (ended) exit
+            killed = pack(killed, [(is_there(killed(k)), k = 1, size(killed))])
+            if (ended .and. size(killed) == 0) exit
             call time_sleep(1000000_int64)
         end do
         call c_exit(0_c_int)
