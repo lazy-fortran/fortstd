@@ -37,6 +37,7 @@ program test_system
     end if
     call test_clock()
     call test_random()
+    call test_assert(suite, .not. system_is_terminal(7), 'an unused stream is no terminal')
     call test_assert(suite, system_cores() >= 1, 'number of cores')
     call test_assert(suite, modulo(system_page_size(), 4096_int64) == 0, 'page size')
     if (system_can(CAN_USE_FILES)) call test_assert(suite, system_memory() > 2_int64**28, 'main memory')
@@ -149,7 +150,7 @@ contains
         type(string_list_t) :: names
         integer, allocatable :: kinds(:)
         type(folder_t) :: inner
-        integer(int64) :: bytes
+        integer(int64) :: bytes, total
         integer :: k, files, folders
         character(len=12) :: name
         call folder_create('a/b//c/', st, top, parents=.true.)
@@ -180,8 +181,8 @@ contains
         call test_assert(suite, .not. st%ok(), 'a full folder stays')
         call folder_sync('a', st, top)
         call test_assert(suite, st%ok(), 'make a folder permanent', message(st))
-        call folder_free_space('a', bytes, st, top)
-        call test_assert(suite, st%ok() .and. bytes > 2_int64**20, 'free space', message(st))
+        call folder_free_space('a', bytes, st, top, total)
+        call test_assert(suite, st%ok() .and. bytes > 2_int64**20 .and. total > bytes, 'free space', message(st))
         if (system_can(CAN_SET_PERMISSIONS)) call file_set_permissions('a/b', int(o'500'), st, top)
         call folder_remove_tree('a', st, top)
         call test_assert(suite, st%ok() .and. .not. folder_exists('a', top), 'remove a tree', message(st))
@@ -190,8 +191,9 @@ contains
     end subroutine test_folders
 
     subroutine test_names()
-        character(len=:), allocatable :: text
+        character(len=:), allocatable :: text, whole
         type(folder_t) :: other
+        type(status_t) :: inner
         call folder_create('other', st, top)
         call folder_open(other, 'other', st, top)
         call file_write_all('one', '1', st, top)
@@ -208,6 +210,14 @@ contains
         call test_assert(suite, st%ok() .and. file_exists('three', top) .and. .not. file_exists('two', other), &
             'rename into another folder', message(st))
         call folder_close(other, st)
+        call name_resolve(base // '/other/../three', text, st)
+        call name_resolve(base, whole, inner)
+        call test_assert(suite, st%ok() .and. inner%ok() .and. len(text) == len(whole) + 6, 'resolve a name', &
+            message(st))
+        call test_assert(suite, index(text, whole) == 1 .and. index(text, 'three') == len(whole) + 2, &
+            'a resolved name', text)
+        call name_resolve(base // '/nothing', text, st)
+        call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'resolve a missing name')
     end subroutine test_names
 
     subroutine test_links()

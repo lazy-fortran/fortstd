@@ -16,7 +16,7 @@ module fortstd_host_none
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
         host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
-        host_error_text, host_temporary_folder
+        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal
 
     integer(c_int), parameter :: MISSING = 1
 
@@ -151,10 +151,11 @@ contains
         e = MISSING
     end function host_read_link
 
-    integer(c_int) function host_free_space(folder, bytes) result(e)
+    integer(c_int) function host_free_space(folder, bytes, total) result(e)
         type(folder_t), intent(in) :: folder
-        integer(int64), intent(out) :: bytes
+        integer(int64), intent(out) :: bytes, total
         bytes = 0
+        total = 0
         e = MISSING
     end function host_free_space
 
@@ -195,6 +196,22 @@ contains
     integer function host_process_id()
         host_process_id = 1
     end function host_process_id
+
+    integer(int64) function host_user_id()
+        host_user_id = 0
+    end function host_user_id
+
+    logical function host_is_terminal(stream)
+        integer, intent(in) :: stream
+        host_is_terminal = .false.
+    end function host_is_terminal
+
+    integer(c_int) function host_resolve(name, whole) result(e)
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: whole
+        whole = ''
+        e = MISSING
+    end function host_resolve
 
     integer function host_cores()
         host_cores = 1

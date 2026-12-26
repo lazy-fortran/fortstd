@@ -28,13 +28,14 @@ module fortstd_system
     public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS
     public :: file_t, folder_t, file_info_t
 
-    public :: system_can, system_cores, system_memory, system_page_size, system_process_id
+    public :: system_can, system_cores, system_memory, system_page_size, system_process_id, &
+        system_user_id, system_is_terminal
     public :: file_open, file_close, file_read_at, file_write_at, file_sync, file_resize, file_lock, &
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
         file_set_permissions, file_set_modified, file_remove
     public :: folder_open, folder_close, folder_exists, folder_list, folder_create, folder_remove, &
         folder_remove_tree, folder_sync, folder_free_space, folder_temporary, folder_create_temporary
-    public :: name_rename, link_create, link_read
+    public :: name_rename, name_resolve, link_create, link_read
     public :: time_now, time_steady, time_sleep
     public :: random_bytes, random_name
 
@@ -69,6 +70,17 @@ contains
     integer function system_process_id()
         system_process_id = host_process_id()
     end function system_process_id
+
+    integer(int64) function system_user_id()
+        !! A number that differs between the users, 0 on systems without one.
+        system_user_id = host_user_id()
+    end function system_user_id
+
+    logical function system_is_terminal(stream)
+        !! Whether standard input (0), output (1) or error (2) is a terminal.
+        integer, intent(in) :: stream
+        system_is_terminal = host_is_terminal(stream)
+    end function system_is_terminal
 
     subroutine report(st, number, action, name)
         type(status_t), intent(out) :: st
@@ -634,18 +646,23 @@ contains
         call folder_close(folder, closing)
     end subroutine folder_sync
 
-    subroutine folder_free_space(name, bytes, status, at)
-        !! Bytes that this user can still write on the disk of the folder.
+    subroutine folder_free_space(name, bytes, status, at, total)
+        !! Bytes that this user can still write on the disk of the folder, and the
+        !! size of that disk.
         character(*), intent(in) :: name
         integer(int64), intent(out) :: bytes
         type(status_t), intent(out) :: status
         type(folder_t), intent(in), optional :: at
+        integer(int64), intent(out), optional :: total
         type(folder_t) :: folder
         type(status_t) :: closing
+        integer(int64) :: size
         bytes = 0
+        if (present(total)) total = 0
         call folder_open(folder, name, status, at)
         if (.not. status%ok()) return
-        call report(status, host_free_space(folder, bytes), 'free space of', name)
+        call report(status, host_free_space(folder, bytes, size), 'free space of', name)
+        if (present(total)) total = size
         call folder_close(folder, closing)
     end subroutine folder_free_space
 
@@ -684,6 +701,17 @@ contains
         if (present(replace)) replaces = replace
         call report(status, host_rename(from, to, replaces, at, to_at), 'rename', from // ' to ' // to)
     end subroutine name_rename
+
+    subroutine name_resolve(name, whole, status)
+        !! The absolute name without symbolic links, "." and "..". The name "."
+        !! gives the folder that the program was started in.
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: whole
+        type(status_t), intent(out) :: status
+        whole = ''
+        if (.not. usable(name, 'resolve', status)) return
+        call report(status, host_resolve(name, whole), 'resolve', name)
+    end subroutine name_resolve
 
     subroutine link_create(target, name, status, at)
         !! A symbolic link `name` that contains `target`.

@@ -16,7 +16,7 @@ module fortstd_host_windows
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
         host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
-        host_error_text, host_temporary_folder
+        host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
     integer(HND), parameter :: INVALID = -1
@@ -261,6 +261,27 @@ module fortstd_host_windows
             type(c_ptr), value :: last
             integer(DW) :: n
         end function w_full_path
+
+        function w_final_path(h, path, size, flags) bind(C, name='GetFinalPathNameByHandleW') result(n)
+            import :: WC, DW, HND
+            integer(HND), value :: h
+            integer(WC), intent(inout) :: path(*)
+            integer(DW), value :: size, flags
+            integer(DW) :: n
+        end function w_final_path
+
+        function w_standard_handle(which) bind(C, name='GetStdHandle') result(h)
+            import :: DW, HND
+            integer(DW), value :: which
+            integer(HND) :: h
+        end function w_standard_handle
+
+        function w_console_mode(h, mode) bind(C, name='GetConsoleMode') result(ok)
+            import :: DW, HND, c_int
+            integer(HND), value :: h
+            integer(DW), intent(out) :: mode
+            integer(c_int) :: ok
+        end function w_console_mode
 
         function w_temp_path(size, path) bind(C, name='GetTempPathW') result(n)
             import :: WC, DW
@@ -788,11 +809,11 @@ contains
         target = narrow(buffer(first:first + n - 1))
     end function host_read_link
 
-    integer(c_int) function host_free_space(folder, bytes) result(e)
+    integer(c_int) function host_free_space(folder, bytes, total) result(e)
         type(folder_t), intent(in) :: folder
-        integer(int64), intent(out) :: bytes
+        integer(int64), intent(out) :: bytes, total
         integer(WC), allocatable :: path(:)
-        integer(c_int64_t) :: total, free
+        integer(c_int64_t) :: free
         path = wide(folder%path)
         e = outcome(w_free_space(path, bytes, total, free))
     end function host_free_space
@@ -832,6 +853,40 @@ contains
     integer function host_process_id()
         host_process_id = w_process_id()
     end function host_process_id
+
+    integer(int64) function host_user_id()
+        !! Windows names users by longer identifiers.
+        host_user_id = 0
+    end function host_user_id
+
+    logical function host_is_terminal(stream)
+        integer, intent(in) :: stream
+        integer(DW) :: mode
+        host_is_terminal = w_console_mode(w_standard_handle(int(-10 - stream, DW)), mode) /= 0
+    end function host_is_terminal
+
+    integer(c_int) function host_resolve(name, whole) result(e)
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: whole
+        integer(WC), allocatable :: w(:)
+        integer(HND) :: h
+        integer(DW) :: n
+        integer(c_int) :: ok
+        whole = ''
+        e = open_attributes(name, .true., READ_ATTRIBUTES, h)
+        if (e /= 0) return
+        allocate (w(32768))
+        n = w_final_path(h, w, 32768_DW, 0_DW)
+        if (n == 0) e = w_last_error()
+        ok = w_close(h)
+        if (e /= 0) return
+        whole = narrow(w(1:n))
+        if (index(whole, '\\?\UNC\') == 1) then
+            whole = '\\' // whole(9:)
+        else if (index(whole, '\\?\') == 1) then
+            whole = whole(5:)
+        end if
+    end function host_resolve
 
     integer function host_cores()
         integer(DW) :: words(12)        ! SYSTEM_INFO, number of processors at byte 32
