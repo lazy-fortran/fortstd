@@ -16,7 +16,7 @@ gfortran and LFortran, so the same code runs natively and in WebAssembly.
 | XML | Documents kept as their bytes with a node tree of byte spans and namespaces, so reading changes nothing and a patch replaces exactly its bytes (Office Open XML, OpenDocument) |
 | Hashing | SHA-256 (with CPU instructions where present), FNV-1a and xxHash64 of strings, bytes, files and streams |
 | Tests | A minimal test framework |
-| System | Planned: one interface to Linux, macOS, Windows, browser and Logos, without C ([SYSTEM.md](SYSTEM.md)) |
+| System | Planned: one interface to Linux, macOS, Windows, browser and FortOS, without C ([SYSTEM.md](SYSTEM.md)) |
 
 Containers are written as Fortran 2028 templates under `template/` and expanded
 by [fortplate](https://github.com/lazy-fortran/fortplate) into committed

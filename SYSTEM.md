@@ -1,7 +1,7 @@
 # System interface
 
 All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
-macOS, Windows, in the browser and later on [Logos](https://github.com/lazy-fortran/logos/blob/main/DESIGN.md). State: design. The order of work is step D5 of
+macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). State: design. The order of work is step D5 of
 [PLAN.md](PLAN.md).
 
 ```text
@@ -13,7 +13,7 @@ Fortran compiler's       system interface (fortstd)
 library                      |
    |        +--------+-------+---+----------+---------+
    v        v        v           v          v         v
-system    Linux    macOS      Windows    browser    Logos
+system    Linux    macOS      Windows    browser    FortOS
 ```
 
 Two neighbours have interfaces of their own: display and input in [FortUI](https://github.com/lazy-fortran/fortui), GPU in the compiler and in
@@ -27,9 +27,9 @@ Two neighbours have interfaces of their own: display and input in [FortUI](https
    automatic check in each repository reports violations. Exceptions are FortUI, fortgfx and the runtime library of ffc.
 3. **Everything is passed on explicitly.** Our programs do not use a current directory. A started program receives its working folder, open files and environment
    from the record of the job and nothing else. Files are named relative to an open folder.
-   Logos needs this, and it also removes errors on Linux.
+   FortOS needs this, and it also removes errors on Linux.
 4. **One place to wait.** End of a program, new data, changed folder, elapsed time: all arrive in one queue. It reports
-   completed operations, for example "these bytes have been read", as Logos and Windows do. On Linux and macOS the implementation reads after the system has reported that data are ready.
+   completed operations, for example "these bytes have been read", as FortOS and Windows do. On Linux and macOS the implementation reads after the system has reported that data are ready.
 5. **Abilities are asked for, not the name of the system.** `system_can(...)` answers, for example, whether access to files can be confined. A program has a simpler way
    or an error message if the answer is no. An operation that is missing returns `unsupported` and never pretends success.
 6. **Every operation returns a status** with a code common to all systems and the original number for the message.
@@ -68,9 +68,9 @@ end type
 With `must_confine = .false.`, the result lists every restriction that was not enforced. If the caller ends, its jobs are stopped.
 The starter adds the files that the program needs to load.
 
-Logos enforces `access` and `limits` always. The other systems enforce what they can:
+FortOS enforces `access` and `limits` always. The other systems enforce what they can:
 
-| Ability | Linux | macOS | Windows | browser | Logos |
+| Ability | Linux | macOS | Windows | browser | FortOS |
 |---|---|---|---|---|---|
 | files, clock, random | yes | yes | yes | in memory | yes |
 | start programs | yes | yes | yes | no | yes |
@@ -94,10 +94,10 @@ macOS is a full host for development and daily use, on Apple's processors only. 
   for `open`, as measured, likewise for `fcntl` and `ioctl`, and five for `openat`. Standard Fortran does not cover such calls. Where another function exists, it is used. The rest has a declaration
   of its own for macOS and a test of the result with every compiler. Linux keeps the plain declaration.
 - **Records and constants** of the C library differ from Linux. Each system has its own file with them. A small C program in the tests
-  compares sizes, positions and values with the headers of the system. Later the [C mode of ffc](https://github.com/lazy-fortran/logos/blob/main/design/C.md) does this.
+  compares sizes, positions and values with the headers of the system. Later the [C mode of ffc](https://github.com/lazy-fortran/fortos/blob/main/design/C.md) does this.
 
 For daily agents `sandbox-exec` suffices at first. [hackl](https://github.com/computor-org/hackl) uses it to block writing, reading of chosen folders and the network.
-Untrusted programs run on macOS in a virtual machine with the hypervisor of the system, later with Logos as its kernel.
+Untrusted programs run on macOS in a virtual machine with the hypervisor of the system, later with FortOS as its kernel.
 
 ## Implementation
 
