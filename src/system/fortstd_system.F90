@@ -55,7 +55,7 @@ contains
     end function system_can
 
     pure function system_name() result(name)
-        !! linux, macos or windows, blank on every other system.
+        !! linux, macos, windows or web, blank on every other system.
         character(len=7) :: name
         name = ''
 #ifdef FORTSTD_LINUX
@@ -66,6 +66,9 @@ contains
 #endif
 #ifdef FORTSTD_WINDOWS
         name = 'windows'
+#endif
+#ifdef FORTSTD_WEB
+        name = 'web'
 #endif
     end function system_name
 
