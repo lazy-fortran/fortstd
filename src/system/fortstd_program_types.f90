@@ -4,7 +4,7 @@ module fortstd_program_types
     use iso_fortran_env, only: int64
     use iso_c_binding, only: c_ptr, c_null_ptr
     use fortstd_status, only: status_t
-    use fortstd_string, only: string_list_t, string_t
+    use fortstd_string, only: string_list_t
     use fortstd_system_types, only: file_t, folder_t, NO_HANDLE
     implicit none
     private
@@ -76,11 +76,20 @@ module fortstd_program_types
         integer(int64) :: done = 0
         type(c_ptr) :: operation = c_null_ptr   ! running operation of the system
         integer(int64) :: folder = NO_HANDLE    ! that is watched
-        character(len=:), allocatable :: root   ! and its path, on Linux its name in the folder above
-        integer :: above = 0                    ! on Linux the number of that folder
+        character(len=:), allocatable :: root   ! and its path
+        logical :: below = .true.               ! with everything below it
         type(string_list_t) :: without          ! names in it that are left out
-        type(string_t), allocatable :: covered(:)   ! on Linux the name of each folder below by its number
+        integer :: id = 0                       ! stays while other sources go
+        logical :: gone = .false.               ! ended by itself
     end type source_t
+
+    type, public :: watched_t
+        !! On Linux one folder that belongs to a source.
+        integer :: number = 0, id = 0           ! of the system and of the source
+        integer :: next = 0                     ! further one with the same number
+        logical :: above = .false.              ! the one that contains the source's folder
+        character(len=:), allocatable :: name   ! in the source's folder, or of it if `above`
+    end type watched_t
 
     type, public :: queue_t
         integer(int64) :: handle = NO_HANDLE, waker = NO_HANDLE
@@ -88,6 +97,10 @@ module fortstd_program_types
         integer :: n = 0, n_retired = 0, last = 0
         type(event_t), allocatable :: ready(:)  ! one operation can report many changes
         integer :: first = 1, n_ready = 0
+        integer(int64) :: watcher = NO_HANDLE   ! on Linux, for all watched folders
+        type(watched_t), allocatable :: watched(:)
+        integer, allocatable :: watched_at(:)   ! first entry of a number, or 0
+        integer :: unused = 0, last_id = 0
     end type queue_t
 
     public :: is_without, queue_report
@@ -95,13 +108,20 @@ module fortstd_program_types
 contains
 
     pure logical function is_without(list, name)
-        !! Whether the list has `name` or a folder above it.
+        !! Whether the list has `name` or a folder above it. An item "**/x"
+        !! stands for x at any depth.
         type(string_list_t), intent(in) :: list
         character(*), intent(in) :: name
         integer :: k, n
         is_without = .true.
         do k = 1, list%n
             n = len(list%items(k)%s)
+            if (n > 3) then
+                if (list%items(k)%s(1:3) == '**/') then
+                    if (index('/' // name // '/', list%items(k)%s(3:) // '/') > 0) return
+                    cycle
+                end if
+            end if
             if (len(name) < n) cycle
             if (name(1:n) /= list%items(k)%s) cycle
             if (len(name) == n) return
@@ -110,11 +130,12 @@ contains
         is_without = .false.
     end function is_without
 
-    subroutine queue_report(queue, index, kind, name)
+    subroutine queue_report(queue, index, kind, name, error)
         !! Adds a change, unless it repeats the one before.
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index, kind
         character(*), intent(in) :: name
+        integer, intent(in), optional :: error
         type(event_t), allocatable :: grown(:)
         integer :: k
         if (is_without(queue%sources(index)%without, name)) return
@@ -130,6 +151,7 @@ contains
             do k = queue%first, queue%n_ready
                 grown(k)%kind = queue%ready(k)%kind
                 grown(k)%tag = queue%ready(k)%tag
+                grown(k)%status%system_error = queue%ready(k)%status%system_error
                 call move_alloc(queue%ready(k)%text, grown(k)%text)
             end do
             call move_alloc(grown, queue%ready)
@@ -138,6 +160,8 @@ contains
         queue%ready(queue%n_ready)%kind = kind
         queue%ready(queue%n_ready)%tag = queue%sources(index)%tag
         queue%ready(queue%n_ready)%text = name
+        queue%ready(queue%n_ready)%status%system_error = 0
+        if (present(error)) queue%ready(queue%n_ready)%status%system_error = error
     end subroutine queue_report
 
 end module fortstd_program_types

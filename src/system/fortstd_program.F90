@@ -315,6 +315,8 @@ contains
         end if
         queue%n = queue%n + 1
         queue%sources(queue%n) = source
+        queue%last_id = queue%last_id + 1
+        queue%sources(queue%n)%id = queue%last_id
         e = queue_add(queue, queue%n)
         if (e /= 0) queue%n = queue%n - 1
         call report(status, e, action)
@@ -365,21 +367,23 @@ contains
         call add_source(queue, source, 'wait for program', status)
     end subroutine queue_program
 
-    subroutine queue_folder(queue, folder, tag, status, without)
-        !! Changes in the folder and everything below it. EVENT_CHANGED names
+    subroutine queue_folder(queue, folder, tag, status, without, below)
+        !! Changes in the folder and everything below it, with `below=.false.`
+        !! only in the folder itself. EVENT_CHANGED names
         !! what is new or has other contents, EVENT_REMOVED what is gone, both
         !! relative to the folder. A folder that was moved in or away may be
         !! named alone, for all it contains. After EVENT_RESCAN changes were
         !! lost: list the named folder again, or all if there is no name.
         !! EVENT_CLOSED comes if the watched folder itself is gone. `without`
         !! has names in the folder that are left out with their contents, such
-        !! as a folder for build results. Links are not followed. A change may
+        !! as a folder for build results. "**/x" leaves out x at any depth. Links are not followed. A change may
         !! come more than once. The folder may be closed after the call.
         type(queue_t), intent(inout) :: queue
         type(folder_t), intent(in) :: folder
         integer, intent(in) :: tag
         type(status_t), intent(out) :: status
         type(string_list_t), intent(in), optional :: without
+        logical, intent(in), optional :: below
         type(source_t) :: source
         if (folder%handle == NO_HANDLE) then
             status = status_fail(STD_ERR_ARGUMENT, 'watch: the folder is not open')
@@ -390,6 +394,7 @@ contains
         source%folder = folder%handle
         if (allocated(folder%path)) source%root = folder%path
         if (present(without)) source%without = without
+        if (present(below)) source%below = below
         call add_source(queue, source, 'watch', status)
     end subroutine queue_folder
 
@@ -453,6 +458,7 @@ contains
                 event%kind = next%kind
                 event%tag = next%tag
                 call move_alloc(next%text, event%text)
+                event%status%system_error = next%status%system_error
                 return
             end associate
         end do

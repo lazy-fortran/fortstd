@@ -8,7 +8,7 @@ module fortstd_watch_posix
     use iso_c_binding
     use iso_fortran_env, only: int64
     use fortstd_program_types
-    use fortstd_string, only: string_list_t, string_t
+    use fortstd_string, only: string_list_t
     use fortstd_system_types
     use fortstd_host_posix
     implicit none
@@ -176,62 +176,144 @@ module fortstd_watch_posix
 contains
 
 #ifdef FORTSTD_LINUX
-    integer(c_int) function watch_begin(source, fds) result(e)
-        !! `source%folder` is the caller's folder and becomes our own handle.
-        type(source_t), intent(inout) :: source
+    integer(c_int) function watch_begin(queue, index, fds) result(e)
+        !! `folder` of the source is the caller's and becomes our own handle.
+        !! A user may have few watchers, so the queue has one for all folders.
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: index
         integer(c_int), intent(in) :: fds(2)
         type(folder_t) :: own, given
         integer(c_int) :: fd
-        given%handle = source%folder
-        source%folder = NO_HANDLE
+        given%handle = queue%sources(index)%folder
+        queue%sources(index)%folder = NO_HANDLE
+        if (queue%watcher == NO_HANDLE) then
+            fd = c_inotify_init(NONBLOCK_CLOEXEC)
+            if (fd < 0) then
+                e = last_error()
+                return
+            end if
+            queue%watcher = fd
+        end if
         e = host_open_folder('.', own, given)
         if (e /= 0) return
-        source%folder = own%handle
-        fd = c_inotify_init(NONBLOCK_CLOEXEC)
-        if (fd < 0) then
-            e = last_error()
-        else
-            source%handle = fd
-            allocate (source%covered(64))
-            call look_above(source)
-            e = cover(source, '')
-        end if
-        if (e /= 0) call watch_end(source)
+        queue%sources(index)%folder = own%handle
+        queue%sources(index)%handle = queue%watcher
+        call look_above(queue, index)
+        e = cover(queue, index, '')
+        if (e /= 0) call watch_end(queue, index)
     end function watch_begin
 
-    subroutine look_above(source)
+    subroutine look_above(queue, index)
         !! The end of the folder is seen from above, since a folder itself tells
         !! it only when nobody has it open any more.
-        type(source_t), intent(inout) :: source
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: index
         character(len=:), allocatable :: whole
         character(len=32) :: own
         integer :: slash
-        write (own, '(a,i0)') '/proc/self/fd/', source%folder
-        source%root = ''
+        integer(c_int) :: number
+        write (own, '(a,i0)') '/proc/self/fd/', queue%sources(index)%folder
         if (host_read_link(trim(own), whole) /= 0) return
-        slash = index(whole, '/', back=.true.)
+        slash = scan(whole, '/', back=.true.)
         if (slash == 0 .or. slash == len(whole)) return
-        source%above = c_inotify_add(int(source%handle, c_int), whole(1:slash) // c_null_char, &
-            IN_DELETE + IN_MOVED_FROM)
-        source%root = whole(slash + 1:)
+        number = c_inotify_add(int(queue%watcher, c_int), whole(1:slash) // c_null_char, CONTENTS)
+        if (number > 0) call enter(queue, number, queue%sources(index)%id, .true., whole(slash + 1:))
     end subroutine look_above
 
-    subroutine watch_end(source)
-        type(source_t), intent(inout) :: source
+    subroutine watch_end(queue, index)
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: index
         integer(c_int) :: e
-        if (source%handle /= NO_HANDLE) e = host_close(source%handle)
-        if (source%folder /= NO_HANDLE) e = host_close(source%folder)
-        source%handle = NO_HANDLE
-        source%folder = NO_HANDLE
+        integer :: k
+        if (allocated(queue%watched)) then
+            do k = 1, size(queue%watched)
+                if (queue%watched(k)%number /= 0 .and. queue%watched(k)%id == queue%sources(index)%id) &
+                    call leave(queue, k)
+            end do
+        end if
+        if (queue%sources(index)%folder /= NO_HANDLE) e = host_close(queue%sources(index)%folder)
+        queue%sources(index)%folder = NO_HANDLE
     end subroutine watch_end
 
-    recursive integer(c_int) function cover(source, name, found) result(e)
+    subroutine enter(queue, number, id, above, name)
+        !! Two sources can have the same folder, which has one number.
+        type(queue_t), intent(inout) :: queue
+        integer(c_int), intent(in) :: number
+        integer, intent(in) :: id
+        logical, intent(in) :: above
+        character(*), intent(in) :: name
+        type(watched_t), allocatable :: grown(:)
+        integer, allocatable :: numbers(:)
+        integer :: k, n
+        if (.not. allocated(queue%watched)) allocate (queue%watched(0), queue%watched_at(0))
+        if (number > size(queue%watched_at)) then
+            allocate (numbers(2 * number + 64))
+            numbers = 0
+            numbers(1:size(queue%watched_at)) = queue%watched_at
+            call move_alloc(numbers, queue%watched_at)
+        end if
+        k = queue%watched_at(number)
+        do while (k /= 0)
+            if (queue%watched(k)%id == id .and. (queue%watched(k)%above .eqv. above)) exit
+            k = queue%watched(k)%next
+        end do
+        if (k == 0) then
+            if (queue%unused == 0) then
+                n = size(queue%watched)
+                allocate (grown(2 * n + 64))
+                do k = 1, n
+                    grown(k)%number = queue%watched(k)%number
+                    grown(k)%id = queue%watched(k)%id
+                    grown(k)%next = queue%watched(k)%next
+                    grown(k)%above = queue%watched(k)%above
+                    call move_alloc(queue%watched(k)%name, grown(k)%name)
+                end do
+                do k = n + 1, size(grown) - 1
+                    grown(k)%next = k + 1
+                end do
+                queue%unused = n + 1
+                call move_alloc(grown, queue%watched)
+            end if
+            k = queue%unused
+            queue%unused = queue%watched(k)%next
+            queue%watched(k)%number = number
+            queue%watched(k)%id = id
+            queue%watched(k)%above = above
+            queue%watched(k)%next = queue%watched_at(number)
+            queue%watched_at(number) = k
+        end if
+        queue%watched(k)%name = name
+    end subroutine enter
+
+    subroutine leave(queue, k)
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: k
+        integer :: before, number
+        integer(c_int) :: rc
+        number = queue%watched(k)%number
+        before = queue%watched_at(number)
+        if (before == k) then
+            queue%watched_at(number) = queue%watched(k)%next
+            if (queue%watched(k)%next == 0) &
+                rc = c_inotify_remove(int(queue%watcher, c_int), int(number, c_int))
+        else
+            do while (queue%watched(before)%next /= k)
+                before = queue%watched(before)%next
+            end do
+            queue%watched(before)%next = queue%watched(k)%next
+        end if
+        queue%watched(k)%number = 0
+        queue%watched(k)%next = queue%unused
+        queue%unused = k
+    end subroutine leave
+
+    recursive integer(c_int) function cover(queue, index, name, found) result(e)
         !! Adds a folder with those below, and gives what is in it already. A
         !! folder that is gone or closed to us is no error, except the first.
-        type(source_t), intent(inout) :: source
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: index
         character(*), intent(in) :: name
         type(string_list_t), intent(inout), optional :: found
-        type(string_t), allocatable :: grown(:)
         type(string_list_t) :: names
         type(folder_t) :: root, folder
         character(len=:), allocatable :: below
@@ -239,23 +321,16 @@ contains
         character(len=32) :: path
         integer(c_int) :: number, ignored
         integer :: k
-        root%handle = source%folder
+        root%handle = queue%sources(index)%folder
         e = host_open_folder(merge_name('.', name), folder, root)
         if (e == 0) then
             write (path, '(a,i0,a)') '/proc/self/fd/', folder%handle, c_null_char
-            number = c_inotify_add(int(source%handle, c_int), path, CONTENTS)
+            number = c_inotify_add(int(queue%watcher, c_int), path, CONTENTS)
             if (number < 0) e = last_error()
             if (e == 0) then
-                if (number > size(source%covered)) then
-                    allocate (grown(2 * number))
-                    do k = 1, size(source%covered)
-                        call move_alloc(source%covered(k)%s, grown(k)%s)
-                    end do
-                    call move_alloc(grown, source%covered)
-                end if
-                source%covered(number)%s = name
+                call enter(queue, number, queue%sources(index)%id, .false., name)
                 ! only now, so that nothing is made unseen in between
-                e = host_list(folder, names, kinds)
+                if (queue%sources(index)%below) e = host_list(folder, names, kinds)
             end if
             ignored = host_close(folder%handle)
         end if
@@ -265,42 +340,42 @@ contains
         end if
         do k = 1, names%n
             below = merge_name(names%items(k)%s, name)
-            if (is_without(source%without, below)) cycle
+            if (is_without(queue%sources(index)%without, below)) cycle
             if (present(found)) call found%push(below)
-            if (kinds(k) == KIND_FOLDER) e = cover(source, below, found)
+            if (kinds(k) == KIND_FOLDER) e = cover(queue, index, below, found)
             if (e /= 0) return
         end do
     end function cover
 
-    subroutine uncover(source, name)
+    subroutine uncover(queue, id, name)
         !! Forgets a folder that was moved away. Its events would come with
         !! its old name.
-        type(source_t), intent(inout) :: source
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: id
         character(*), intent(in) :: name
-        type(string_list_t) :: this
-        integer(c_int) :: rc
         integer :: k
-        call this%push(name)
-        do k = 1, size(source%covered)
-            if (.not. allocated(source%covered(k)%s)) cycle
-            if (.not. is_without(this, source%covered(k)%s)) cycle
-            rc = c_inotify_remove(int(source%handle, c_int), int(k, c_int))
-            deallocate (source%covered(k)%s)
+        do k = 1, size(queue%watched)
+            if (queue%watched(k)%number == 0 .or. queue%watched(k)%id /= id .or. queue%watched(k)%above) cycle
+            if (is_in(queue%watched(k)%name, name)) call leave(queue, k)
         end do
     end subroutine uncover
 
-    integer(c_int) function watch_take(queue, index, bytes, n, gone) result(e)
-        !! Turns what was read into reports.
+    logical function is_in(name, folder)
+        character(*), intent(in) :: name, folder
+        is_in = name == folder
+        if (len(name) > len(folder)) is_in = name(1:len(folder) + 1) == folder // '/'
+    end function is_in
+
+    subroutine watch_take(queue, index, bytes, n)
+        !! Turns what was read into reports for all sources.
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index
         character(kind=c_char), intent(in) :: bytes(:)
         integer, intent(in) :: n
-        logical, intent(out) :: gone
         character(len=:), allocatable :: name
         integer(c_int32_t) :: record(4)
+        integer, allocatable :: entries(:)
         integer :: at, k, length
-        e = 0
-        gone = .false.
         at = 0
         do while (at + HEAD <= n)
             record = transfer(bytes(at + 1:at + HEAD), record)
@@ -313,49 +388,99 @@ contains
             do k = 1, length
                 name(k:k) = bytes(at + HEAD + k)
             end do
-            call one(record(1), record(2))
+            if (iand(record(2), IN_OVERFLOW) /= 0) then
+                call look_again()
+            else
+                call entries_of(record(1), entries)
+                do k = 1, size(entries)
+                    if (iand(record(2), IN_IGNORED) /= 0) then
+                        call leave(queue, entries(k))
+                    else if (length > 0) then
+                        call one(queue%watched(entries(k)), record(2))
+                    end if
+                end do
+            end if
             deallocate (name)
-            if (gone .or. e /= 0) return
             at = at + HEAD + record(4)
         end do
 
     contains
 
-        subroutine one(number, mask)
-            integer(c_int32_t), intent(in) :: number, mask
-            type(string_list_t) :: found
+        subroutine look_again()
+            !! New folders may have been missed too.
             integer :: i
-            if (iand(mask, IN_OVERFLOW) /= 0) then
-                ! new folders may have been missed too
-                e = cover(queue%sources(index), '')
-                call queue_report(queue, index, EVENT_RESCAN, '')
-                return
-            end if
-            if (number == queue%sources(index)%above) then
-                gone = length == len(queue%sources(index)%root) .and. name == queue%sources(index)%root
-                return
-            end if
-            if (number < 1 .or. number > size(queue%sources(index)%covered)) return
-            if (.not. allocated(queue%sources(index)%covered(number)%s)) return
-            if (iand(mask, IN_IGNORED) /= 0) then
-                deallocate (queue%sources(index)%covered(number)%s)
-                return
-            end if
-            name = merge_name(name, queue%sources(index)%covered(number)%s)
-            if (is_without(queue%sources(index)%without, name)) return
-            if (iand(mask, IN_DELETE + IN_MOVED_FROM) /= 0) then
-                if (iand(mask, IN_ISDIR) /= 0) call uncover(queue%sources(index), name)
-                call queue_report(queue, index, EVENT_REMOVED, name)
-                return
-            end if
-            call queue_report(queue, index, EVENT_CHANGED, name)
-            if (iand(mask, IN_ISDIR) == 0) return
-            e = cover(queue%sources(index), name, found)
-            do i = 1, found%n
-                call queue_report(queue, index, EVENT_CHANGED, found%items(i)%s)
+            do i = 1, queue%n
+                if (queue%sources(i)%kind /= SOURCE_FOLDER .or. queue%sources(i)%gone) cycle
+                call queue_report(queue, i, EVENT_RESCAN, '')
+                call fail_with(i, cover(queue, i, ''))
             end do
+        end subroutine look_again
+
+        subroutine fail_with(i, e)
+            integer, intent(in) :: i
+            integer(c_int), intent(in) :: e
+            if (e == 0) return
+            queue%sources(i)%gone = .true.
+            call queue_report(queue, i, EVENT_CLOSED, '', error=int(e))
+        end subroutine fail_with
+
+        subroutine entries_of(number, list)
+            integer(c_int32_t), intent(in) :: number
+            integer, allocatable, intent(out) :: list(:)
+            integer :: i, m
+            allocate (list(0))
+            if (number < 1 .or. number > size(queue%watched_at)) return
+            deallocate (list)
+            m = 0
+            i = queue%watched_at(number)
+            do while (i /= 0)
+                m = m + 1
+                i = queue%watched(i)%next
+            end do
+            allocate (list(m))
+            i = queue%watched_at(number)
+            do m = 1, size(list)
+                list(m) = i
+                i = queue%watched(i)%next
+            end do
+        end subroutine entries_of
+
+        subroutine one(entry, mask)
+            type(watched_t), intent(in), value :: entry
+            integer(c_int32_t), intent(in) :: mask
+            type(string_list_t) :: found
+            character(len=:), allocatable :: whole
+            integer(c_int) :: e
+            integer :: i, j
+            logical :: removed
+            if (entry%number /= record(1)) return       ! left because of the entry before
+            do i = 1, queue%n
+                if (queue%sources(i)%id == entry%id) exit
+            end do
+            if (queue%sources(i)%gone) return
+            removed = iand(mask, IN_DELETE + IN_MOVED_FROM) /= 0
+            if (entry%above) then
+                if (.not. removed .or. length /= len(entry%name) .or. name /= entry%name) return
+                queue%sources(i)%gone = .true.
+                call queue_report(queue, i, EVENT_CLOSED, '')
+                return
+            end if
+            whole = merge_name(name, entry%name)
+            if (is_without(queue%sources(i)%without, whole)) return
+            if (removed) then
+                if (iand(mask, IN_ISDIR) /= 0) call uncover(queue, entry%id, whole)
+                call queue_report(queue, i, EVENT_REMOVED, whole)
+                return
+            end if
+            call queue_report(queue, i, EVENT_CHANGED, whole)
+            if (iand(mask, IN_ISDIR) == 0 .or. .not. queue%sources(i)%below) return
+            e = cover(queue, i, whole, found)
+            do j = 1, found%n
+                call queue_report(queue, i, EVENT_CHANGED, found%items(j)%s)
+            end do
+            call fail_with(i, e)
         end subroutine one
-    end function watch_take
+    end subroutine watch_take
 
     function merge_name(name, folder) result(whole)
         character(*), intent(in) :: name, folder
@@ -367,8 +492,16 @@ contains
 #endif
 
 #ifdef FORTSTD_MACOS
-    integer(c_int) function watch_begin(source, fds) result(e)
+    integer(c_int) function watch_begin(queue, index, fds) result(e)
         !! Takes over both ends of the pipe.
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: index
+        integer(c_int), intent(in) :: fds(2)
+        e = begin(queue%sources(index), fds)
+        if (e /= 0) call watch_end(queue, index)
+    end function watch_begin
+
+    integer(c_int) function begin(source, fds) result(e)
         type(source_t), intent(inout) :: source
         integer(c_int), intent(in) :: fds(2)
         type(state_t), pointer :: state
@@ -407,6 +540,10 @@ contains
             call c_f_procpointer(call_named(state, 'FSEventStreamSetDispatchQueue'), set_thread)
             call c_f_procpointer(call_named(state, 'FSEventStreamStart'), stream_start)
             state%path = string_create(c_null_ptr, path, UTF8)
+            if (.not. c_associated(state%path)) then
+                e = EIO         ! a name that is no UTF-8
+                return
+            end if
             state%paths = array_create(c_null_ptr, [state%path], 1_c_long, c_null_ptr)
             context%info = c_loc(state%fd)
             state%stream = stream_create(c_null_ptr, c_funloc(tell), context, state%paths, SINCE_NOW, &
@@ -419,8 +556,7 @@ contains
                 e = EIO
             end if
         end if
-        if (e /= 0) call watch_end(source)
-    end function watch_begin
+    end function begin
 
     type(c_funptr) function call_named(state, name)
         type(state_t), intent(in) :: state
@@ -428,15 +564,16 @@ contains
         call_named = c_dlsym(state%library, name // c_null_char)
     end function call_named
 
-    subroutine watch_end(source)
-        type(source_t), intent(inout) :: source
+    subroutine watch_end(queue, index)
+        type(queue_t), intent(inout) :: queue
+        integer, intent(in) :: index
         type(state_t), pointer :: state
         procedure(act_on), pointer :: stop_stream, invalidate, release_stream, release
         integer(c_int) :: e
-        call c_f_pointer(source%operation, state)
+        call c_f_pointer(queue%sources(index)%operation, state)
         ! frees the thread if it waits for room in the pipe
-        e = host_close(source%handle)
-        source%handle = NO_HANDLE
+        e = host_close(queue%sources(index)%handle)
+        queue%sources(index)%handle = NO_HANDLE
         if (c_associated(state%stream)) then
             call c_f_procpointer(call_named(state, 'FSEventStreamStop'), stop_stream)
             call c_f_procpointer(call_named(state, 'FSEventStreamInvalidate'), invalidate)
@@ -455,7 +592,7 @@ contains
         end if
         e = host_close(int(state%fd, int64))
         deallocate (state)
-        source%operation = c_null_ptr
+        queue%sources(index)%operation = c_null_ptr
     end subroutine watch_end
 
     subroutine nothing(context) bind(C)
@@ -503,18 +640,15 @@ contains
         all_written = .true.
     end function all_written
 
-    integer(c_int) function watch_take(queue, index, bytes, n, gone) result(e)
+    subroutine watch_take(queue, index, bytes, n)
         !! Turns what was read into reports. An event may arrive in pieces.
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index
         character(kind=c_char), intent(in) :: bytes(:)
         integer, intent(in) :: n
-        logical, intent(out) :: gone
         character(len=:), allocatable :: text, rest
         integer(c_int32_t) :: head(2)
         integer :: at, k, m
-        e = 0
-        gone = .false.
         m = len(queue%sources(index)%text)
         allocate (character(len=m + n) :: text)
         text(1:m) = queue%sources(index)%text
@@ -522,7 +656,7 @@ contains
             text(m + k:m + k) = bytes(k)
         end do
         at = 0
-        do while (at + 8 <= len(text) .and. .not. gone)
+        do while (at + 8 <= len(text) .and. .not. queue%sources(index)%gone)
             head = transfer(text(at + 1:at + 8), head)
             if (at + 8 + head(2) > len(text)) exit
             call one(head(1), text(at + 9:at + 8 + head(2)))
@@ -541,8 +675,8 @@ contains
             integer :: n_root, last
             n_root = len(queue%sources(index)%root)
             if (iand(flags, ROOT_CHANGED) /= 0) then
-                gone = host_info(queue%sources(index)%root, .false., info) /= 0
-                if (.not. gone) call queue_report(queue, index, EVENT_RESCAN, '')
+                queue%sources(index)%gone = host_info(queue%sources(index)%root, .false., info) /= 0
+                call queue_report(queue, index, merge(EVENT_CLOSED, EVENT_RESCAN, queue%sources(index)%gone), '')
                 return
             end if
             name = ''
@@ -553,6 +687,7 @@ contains
             if (last > n_root + 1) then
                 if (path(1:n_root + 1) == queue%sources(index)%root // '/') name = path(n_root + 2:last)
             end if
+            if (.not. queue%sources(index)%below .and. scan(name, '/') > 0) return
             if (iand(flags, LOST + MOUNTED) /= 0) then
                 call queue_report(queue, index, EVENT_RESCAN, name)
             else if (iand(flags, ITEM_CHANGED) /= 0 .and. name /= '') then
@@ -564,7 +699,7 @@ contains
                 end if
             end if
         end subroutine one
-    end function watch_take
+    end subroutine watch_take
 #endif
 #endif
 #endif

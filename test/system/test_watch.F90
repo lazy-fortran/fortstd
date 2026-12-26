@@ -34,6 +34,7 @@ program test_watch
         call test_without()
         call test_many()
         call test_together()
+        call test_flat()
         call test_end()
         call queue_close(queue, st)
         call test_assert(suite, st%ok(), 'close', message(st))
@@ -59,14 +60,15 @@ contains
         if (allocated(status%message)) text = status%message
     end function message
 
-    subroutine watch(name, tag, without)
+    subroutine watch(name, tag, without, below)
         character(*), intent(in) :: name
         integer, intent(in) :: tag
         type(string_list_t), intent(in), optional :: without
+        logical, intent(in), optional :: below
         type(folder_t) :: folder
         type(status_t) :: other
         call folder_open(folder, name, st, top)
-        call queue_folder(queue, folder, tag, st, without)
+        call queue_folder(queue, folder, tag, st, without, below)
         call test_assert(suite, st%ok(), 'watch ' // name, message(st))
         call folder_close(folder, other)
     end subroutine watch
@@ -140,6 +142,14 @@ contains
         call time_sleep(SECOND / 5)
         call file_write_all('tree/building', 'x', st, top)
         call test_assert(suite, comes(EVENT_CHANGED, 'building', not_this='build/'), 'left out folder')
+        call queue_remove(queue, TREE)
+        call without%push('**/.git')
+        call watch('tree', TREE, without)
+        call folder_create('tree/a/.git/x', st, top, parents=.true.)
+        call file_write_all('tree/a/.git/x/y', 'x', st, top)
+        call time_sleep(SECOND / 5)
+        call file_write_all('tree/a/.gitignore', 'x', st, top)
+        call test_assert(suite, comes(EVENT_CHANGED, 'a/.gitignore', not_this='a/.git/'), 'left out at any depth')
     end subroutine test_without
 
     subroutine test_many()
@@ -187,6 +197,28 @@ contains
         end do
         call test_assert(suite, here .and. there, 'two folders', message(st))
     end subroutine test_together
+
+    subroutine test_flat()
+        !! The same folder twice, once without what is below.
+        type(event_t) :: event
+        integer, parameter :: FLAT = 7
+        integer :: seen
+        call watch('tree', FLAT, below=.false.)
+        call file_write_all('tree/a/deep', 'x', st, top)
+        call file_write_all('tree/direct', 'x', st, top)
+        seen = 0
+        do while (seen < 3)
+            call queue_wait(queue, event, st, 10 * SECOND)
+            if (.not. st%ok() .or. event%kind == EVENT_NONE) exit
+            if (event%tag == FLAT .and. event%text == 'a/deep') exit
+            if (event%tag == FLAT .and. event%text == 'direct') seen = ior(seen, 1)
+            if (event%tag == TREE .and. event%text == 'direct') seen = ior(seen, 2)
+        end do
+        call test_assert_equal_int(suite, 3, seen, 'only the folder itself')
+        call queue_remove(queue, FLAT)
+        call file_write_all('tree/a/still', 'x', st, top)
+        call test_assert(suite, comes(EVENT_CHANGED, 'a/still'), 'the other one goes on')
+    end subroutine test_flat
 
     subroutine test_end()
         type(event_t) :: event
