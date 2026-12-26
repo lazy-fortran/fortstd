@@ -1,5 +1,5 @@
-#ifdef FORTSTD_WINDOWS
 module fortstd_host_windows
+#ifdef FORTSTD_WINDOWS
     !! Files, folders, clock and random bytes on Windows through kernel32. Each
     !! function returns 0 or the error number of the system. Windows cannot open
     !! a name relative to a folder, so the path of the folder is put in front.
@@ -975,5 +975,5 @@ contains
         call narrow(w(1:n), path)
     end subroutine host_temporary_folder
 
-end module fortstd_host_windows
 #endif
+end module fortstd_host_windows

@@ -1,6 +1,6 @@
+module fortstd_host_none
 #ifndef FORTSTD_POSIX
 #ifndef FORTSTD_WINDOWS
-module fortstd_host_none
     !! A system without a version of its own: every operation reports that it
     !! is unsupported. The clock comes from standard Fortran.
     use iso_c_binding, only: c_int, c_char
@@ -253,6 +253,6 @@ contains
         path = '/tmp'
     end subroutine host_temporary_folder
 
+#endif
+#endif
 end module fortstd_host_none
-#endif
-#endif
