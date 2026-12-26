@@ -34,6 +34,7 @@ module fortstd_system_types
         integer :: permissions = 0              ! POSIX bits, for example int(o'644')
         integer(int64) :: links = 0
         integer(int64) :: device = 0, id = 0    ! together they identify the file
+        logical :: hidden = .false.             ! by its attributes, which only Windows has
     end type file_info_t
 
 end module fortstd_system_types

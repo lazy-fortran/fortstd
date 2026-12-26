@@ -26,7 +26,8 @@ module fortstd_host_windows
     integer(DW), parameter :: SHARE_ALL = 7
     integer(DW), parameter :: BACKUP_SEMANTICS = int(z'2000000', DW), &
         OPEN_REPARSE_POINT = int(z'200000', DW)
-    integer(DW), parameter :: ATTR_READONLY = 1, ATTR_FOLDER = 16, ATTR_NORMAL = 128, ATTR_REPARSE = 1024
+    integer(DW), parameter :: ATTR_READONLY = 1, ATTR_HIDDEN = 2, ATTR_SYSTEM = 4, &
+        ATTR_FOLDER = 16, ATTR_NORMAL = 128, ATTR_REPARSE = 1024
     integer(DW), parameter :: TAG_SYMLINK = -1610612724_DW, TAG_MOUNT = -1610612733_DW
     integer(DW), parameter :: MOVE_REPLACE = 1, MOVE_WRITE_THROUGH = 8
     integer(DW), parameter :: ERR_FILE_NOT_FOUND = 2, ERR_PATH_NOT_FOUND = 3, ERR_ACCESS_DENIED = 5, &
@@ -584,6 +585,7 @@ contains
         info%links = st%links
         info%device = joined(0_DW, st%volume)
         info%id = joined(st%index_high, st%index_low)
+        info%hidden = iand(st%attributes, ior(ATTR_HIDDEN, ATTR_SYSTEM)) /= 0
     end function host_handle_info
 
     integer(DW) function reparse_tag(h)
