@@ -16,7 +16,8 @@ module fortstd_program_none
     implicit none
     private
 
-    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_environment
+    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, &
+        jobs_environment
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
 
     integer(c_int), parameter :: MISSING = 1
@@ -45,6 +46,11 @@ contains
         logical, intent(in) :: politely
         e = MISSING
     end function jobs_stop
+
+    integer(c_int) function jobs_measure(run) result(e)
+        type(program_t), intent(inout) :: run
+        e = MISSING
+    end function jobs_measure
 
     subroutine jobs_release(run)
         type(program_t), intent(inout) :: run

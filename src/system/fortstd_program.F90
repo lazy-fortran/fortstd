@@ -21,9 +21,10 @@ module fortstd_program
     public :: STREAM_NOTHING, STREAM_SAME, STREAM_FILE, STREAM_PIPE, STREAM_OUTPUT
     public :: EVENT_NONE, EVENT_DATA, EVENT_CLOSED, EVENT_WRITTEN, EVENT_ENDED, EVENT_WOKEN, &
         EVENT_CHANGED, EVENT_REMOVED, EVENT_RESCAN
-    public :: stream_t, job_t, pipe_t, program_t, program_result_t, event_t, queue_t
+    public :: stream_t, job_t, pipe_t, program_t, program_result_t, program_usage_t, event_t, queue_t
 
-    public :: program_start, program_result, program_stop, program_close, program_run, pipe_close
+    public :: program_start, program_result, program_stop, program_close, program_run, program_usage, &
+        pipe_close
     public :: queue_open, queue_close, queue_read, queue_write, queue_program, queue_folder, &
         queue_remove, queue_wait, queue_wake
     public :: environment_copy, environment_set, program_arguments
@@ -51,7 +52,9 @@ contains
     subroutine program_start(run, job, status)
         !! Returns once the program runs. It is found as by `program_find`. With
         !! STREAM_PIPE the caller's end is in `run%input`, `run%output` or
-        !! `run%error`. The program and its descendants end with `program_close`.
+        !! `run%error`. The program and its descendants end with `program_close`
+        !! and with the caller, however that ends, unless the job lets them
+        !! outlive it.
         type(program_t), intent(out) :: run
         type(job_t), intent(in) :: job
         type(status_t), intent(out) :: status
@@ -149,6 +152,23 @@ contains
         run%stopping = .true.
         call report(status, jobs_stop(run, asks), 'stop')
     end subroutine program_stop
+
+    subroutine program_usage(run, usage, status)
+        !! To be asked while the program runs. Peaks between two questions are
+        !! kept by the system for each process, but a process that ended
+        !! between them is not seen. After the result it is the last answer.
+        type(program_t), intent(inout) :: run
+        type(program_usage_t), intent(out) :: usage
+        type(status_t), intent(out) :: status
+        if (.not. run%ended) then
+            if (run%handle == NO_HANDLE) then
+                status = status_fail(STD_ERR_ARGUMENT, 'usage: no program was started')
+                return
+            end if
+            call report(status, jobs_measure(run), 'usage')
+        end if
+        usage = run%usage
+    end subroutine program_usage
 
     subroutine program_close(run, status)
         !! Closes the pipes and stops the program, if it is still running.

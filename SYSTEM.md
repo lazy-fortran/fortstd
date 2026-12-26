@@ -45,7 +45,7 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | system | name, abilities, number of cores, memory, page size, process and user number |
 | file | open, close, read at position, write at position, make permanent, state, change size, set permissions and time, lock, read whole, replace whole, copy. Planned: map into memory |
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
-| program | find in `PATH`, start, stop with descendants, result with consumption, run to the end, own arguments and environment in UTF-8. Planned: access and limits |
+| program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, own arguments and environment in UTF-8. Planned: access and limits |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
@@ -80,7 +80,8 @@ call queue_program(queue, run, COMPILER, status)
 call queue_wait(queue, event, status, limit)           ! event%kind, event%tag, event%text
 ```
 
-A program and its descendants end with `program_close`, and descendants also end with the program itself unless `leave_descendants` is set.
+A program and its descendants end with `program_close` and with the caller, also if the caller crashes or is killed. Descendants also end with the program itself.
+With `leave_descendants` the program outlives its caller and its descendants outlive it.
 On FortOS a start with `leave_descendants` fails without the right for it.
 
 Four rules hold on every system:
@@ -91,11 +92,12 @@ Four rules hold on every system:
 - **Not given means the caller's.** A missing `access` or `limits` stands for the rights and the remaining budget of the caller, never for none and never for unlimited.
   A job with `access` and without `environment` is refused, since the environment often holds secrets. `folder` is where names start and gives no right.
 
-`peak_memory` is that of the largest process on Linux, macOS and Windows and that of the whole job on FortOS.
+`peak_memory` of the result is that of the largest process on Linux, macOS and Windows and that of the whole job on FortOS. On Linux it is at least that of the caller
+unless `program_usage` was asked while the program ran, which adds up all running processes.
 
 Confinement adds `access` (folder or file: read, write, execute), `limits` (memory, cores, network) and `must_confine` to the record. With `must_confine = .true.`
 a start fails if the system cannot enforce them, otherwise the result lists every restriction that was not enforced.
-The starter adds the files that the program needs to load. If the caller ends without closing its programs, Windows stops them. Linux and macOS do not yet.
+The starter adds the files that the program needs to load.
 
 FortOS enforces `access` and `limits` always. The other systems enforce what they can:
 
@@ -146,7 +148,9 @@ test/system/                       one set of tests for all
 - Names are UTF-8 on Windows too, also beyond 260 characters. The `open` statement of gfortran reaches only names in the code page of the system and up to 260 characters.
 - Procedures that threads may call return text through an argument. gfortran keeps the length of a function result of deferred length in static memory
   ([GCC bug 113797](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=113797)).
-- No C source. Programs start through `posix_spawn` on Linux and macOS, tested from Fortran, and through `CreateProcessW` on Windows. `fork` from Fortran is not used, since only few functions are safe after it.
+- No C source. Programs start through `posix_spawn` on Linux and macOS, tested from Fortran, and through `CreateProcessW` on Windows. `fork` is used for the guard only, since few functions are safe after it.
+- The guard ends the programs of a caller that is gone, on Linux and macOS. It is a copy of the caller that starts with the first program, waits at a pipe that only the
+  caller holds open, and uses nothing but system calls. Between the start of a program and its entry in the list of the guard are a few microseconds without this protection.
 - Confinement on Linux is set up by a small starter program that restricts itself and then becomes the requested program.
 - Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, a list of handles on Windows. On Linux fortstd marks its own files, and a file that
   foreign C code opened without the mark is passed on until the starter closes it.

@@ -11,6 +11,11 @@ program test_program
         test_assert, test_assert_equal_str, test_assert_equal_int
     implicit none
 
+    interface
+        subroutine c_abort() bind(C, name='abort')
+        end subroutine c_abort
+    end interface
+
     integer(int64), parameter :: SECOND = 1000000000_int64, MIB = 1048576_int64
     character(*), parameter :: UMLAUT = char(195) // char(164)
     type(test_suite_t) :: suite
@@ -51,6 +56,8 @@ contains
             call test_unread_input()
             call test_limit()
             call test_descendants()
+            call test_ended_caller()
+            call test_usage()
             call test_dialogue()
             call test_several()
             call test_wake()
@@ -147,6 +154,38 @@ contains
             write (*, '(a)') 'ready'
             flush (output_unit)
             if (how == 'stays') call time_sleep(60 * SECOND)
+        case ('crash')
+            ! ends at once while its programs run
+            do k = 3, 4
+                job = self_as('ticker', arguments%items(k)%s)
+                if (k == 4) job = self_as('parent', arguments%items(k)%s, 'stays')
+                call program_start(child, job, st)
+                if (.not. st%ok()) error stop 'cannot start'
+                do while (.not. file_exists(arguments%items(k)%s))
+                    call time_sleep(SECOND / 100)
+                end do
+            end do
+            write (*, '(a)') 'ready'
+            flush (output_unit)
+            call c_abort()
+        case ('hold')
+            ! uses time, memory and disk, and then waits for the end of its input
+            allocate (filled(int(80 * MIB / 4)))
+            filled = 1.0
+            x = 0
+            do
+                do k = 1, size(filled), 7
+                    x = x + sin(real(k, kind(x))) * filled(k)
+                end do
+                call cpu_time(filled(1))
+                if (filled(1) > 0.5) exit
+            end do
+            call get_argument(3, text)
+            how = repeat('x', int(4 * MIB))
+            call file_write_all(text, how, st)
+            write (*, '(a,l1)') 'ready ', x > 0 .and. st%ok()
+            flush (output_unit)
+            read (*, '(a)', iostat=ios) line
         case ('ticker')
             call get_argument(3, text)
             do k = 1, 6000
@@ -425,6 +464,76 @@ contains
         call program_close(run, st)
         call test_assert(suite, st%ok() .and. .not. ticks(name), 'close stops everything', message(st))
     end subroutine test_descendants
+
+    subroutine test_ended_caller()
+        !! Its program and the program of that, in a session of its own, still
+        !! hold the output, so the run would reach its limit.
+        type(program_result_t) :: result
+        character(len=:), allocatable :: output, error, near, far
+        near = base // '/near'
+        far = base // '/far'
+        call program_run(self_as('crash', near, far), result, st, output=output, error=error, limit=20 * SECOND)
+        call test_assert(suite, index(plain(output), 'ready' // new_line('a')) == 1, 'a program that crashes')
+        call test_assert(suite, .not. result%timed_out .and. result%exit_code /= 0, 'nobody holds its output')
+        call test_assert(suite, file_exists(near) .and. .not. ticks(near), 'its program ended with it')
+        call test_assert(suite, file_exists(far) .and. .not. ticks(far), 'and the program of that')
+    end subroutine test_ended_caller
+
+    subroutine test_usage()
+        type(job_t) :: job
+        type(program_t) :: run
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(program_usage_t) :: usage, again
+        type(program_result_t) :: result
+        type(status_t) :: other
+        character(len=:), allocatable :: heard, name
+        call program_usage(run, usage, st)
+        call test_assert_equal_int(suite, STD_ERR_ARGUMENT, st%code, 'usage of nothing')
+        name = self // '.written'
+        job = self_as('hold', name)
+        job%input%kind = STREAM_PIPE
+        job%output%kind = STREAM_PIPE
+        call queue_open(queue, st)
+        call program_start(run, job, st)
+        call queue_read(queue, run%output, 1, st)
+        heard = ''
+        do while (index(heard, 'ready') == 0)
+            call queue_wait(queue, event, st, 30 * SECOND)
+            if (.not. st%ok() .or. event%kind /= EVENT_DATA) exit
+            heard = heard // event%text
+        end do
+        call test_assert_equal_str(suite, 'ready T ', in_one_line(plain(heard)), 'a program that uses something')
+        call program_usage(run, usage, st)
+        call test_assert(suite, st%ok(), 'usage', message(st))
+        call test_assert(suite, usage%user_time > SECOND / 5 .and. usage%user_time < 20 * SECOND, 'its time')
+        call test_assert(suite, usage%peak_memory > 80 * MIB .and. usage%peak_memory < 400 * MIB, 'its memory')
+        if (.not. in_memory(name)) &
+            call test_assert(suite, usage%written >= 4 * MIB .and. usage%written < 100 * MIB, 'what it wrote')
+        call test_assert_equal_int(suite, 0, usage%blocked, 'nothing blocks it')
+        call pipe_close(run%input, st)
+        call program_result(run, result, st, wait=.true.)
+        call test_assert(suite, st%ok() .and. result%peak_memory >= usage%peak_memory, 'memory of the result', message(st))
+        call program_usage(run, again, st)
+        call test_assert(suite, st%ok() .and. again%user_time == usage%user_time, 'the last answer stays')
+        call queue_close(queue, other)
+        call program_close(run, other)
+        call file_remove(name, other)
+    end subroutine test_usage
+
+    logical function in_memory(name)
+        !! Whether Linux counts nothing for this program either.
+        character(*), intent(in) :: name
+        character(len=:), allocatable :: before, after
+        in_memory = .false.
+        if (system_name() /= 'linux') return
+        call file_read_all('/proc/self/io', before, st)
+        call file_write_all(name, repeat('x', int(4 * MIB)), st)
+        call file_read_all('/proc/self/io', after, st)
+        before = before(index(before, new_line('a') // 'write_bytes'):)
+        after = after(index(after, new_line('a') // 'write_bytes'):)
+        in_memory = before == after
+    end function in_memory
 
     subroutine test_dialogue()
         !! A program that answers line by line, as a language server does.

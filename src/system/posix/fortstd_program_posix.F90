@@ -7,22 +7,23 @@ module fortstd_program_posix
     use iso_c_binding
     use iso_fortran_env, only: int64
     use fortstd_program_types
-    use fortstd_status, only: status_t
     use fortstd_string, only: string_list_t
     use fortstd_system_types, only: NO_HANDLE
     use fortstd_host_posix, only: host_close, last_error
+    use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting, keep_private
+    use fortstd_guard_posix, only: guard_add, guard_remove
+    use fortstd_usage_posix, only: append, children_of, usage_add, own_peak
     use fortstd_watch_posix, only: watch_begin, watch_take, watch_end
-    use fortstd_system, only: file_read_all, folder_list
     implicit none
     private
 
-    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_environment
+    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, &
+        jobs_environment
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
 
     integer, parameter :: READ_END = 1, WRITE_END = 2
     integer(c_int), parameter :: EPERM = 1, ESRCH = 3, EINTR = 4, ECHILD = 10, EINVAL = 22, EPIPE = 32
     integer(c_int), parameter :: SIGKILL = 9, SIGPIPE = 13, SIGTERM = 15
-    integer(c_int), parameter :: F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, FD_CLOEXEC = 1
     integer(c_int), parameter :: O_RDWR = 2
     integer(c_int), parameter :: SEEK_START = 0, SEEK_FROM_END = 2
     integer(c_int), parameter :: P_PID = 1, WNOHANG = 1, WEXITED = 4
@@ -30,15 +31,15 @@ module fortstd_program_posix
     integer(c_short), parameter :: POLLIN = 1, POLLOUT = 4
     integer, parameter :: BLOCK = 65536
 #ifdef FORTSTD_LINUX
-    integer(c_int), parameter :: EAGAIN = 11, O_NONBLOCK = 2048, WNOWAIT = int(z'1000000')
+    integer(c_int), parameter :: EAGAIN = 11, WNOWAIT = int(z'1000000')
     integer(c_short), parameter :: SPAWN_SESSION = 128
     integer(c_long), parameter :: SYS_PIDFD_OPEN = 434
     integer(c_int), parameter :: SIG_BLOCK = 0, SIG_SETMASK = 2, SIGSTOP = 19
     integer(int64), parameter :: MEMORY_UNIT = 1024
 #endif
 #ifdef FORTSTD_MACOS
-    integer(c_int), parameter :: EAGAIN = 35, O_NONBLOCK = 4, WNOWAIT = 32
-    integer(c_int), parameter :: F_SETNOSIGPIPE = 73, SIGSTOP = 17
+    integer(c_int), parameter :: EAGAIN = 35, WNOWAIT = 32
+    integer(c_int), parameter :: SIGSTOP = 17
     integer(c_short), parameter :: SPAWN_SESSION = 1024, SPAWN_CLOSE_OTHERS = 16384
     integer(c_int16_t), parameter :: EVFILT_PROC = -5, EV_ADD = 1
     integer(c_int32_t), parameter :: NOTE_EXIT = -2147483647 - 1
@@ -220,25 +221,12 @@ module fortstd_program_posix
         end function c_strlen
 
 #ifdef FORTSTD_LINUX
-        function c_pipe(fds, flags) bind(C, name='pipe2') result(rc)
-            import :: c_int
-            integer(c_int), intent(out) :: fds(2)
-            integer(c_int), value :: flags
-            integer(c_int) :: rc
-        end function c_pipe
-
-        function c_control(fd, command, value) bind(C, name='fcntl') result(rc)
-            import :: c_int
-            integer(c_int), value :: fd, command, value
-            integer(c_int) :: rc
-        end function c_control
-
-        function c_pidfd_open(number, pid, flags) bind(C, name='syscall') result(fd)
-            import :: c_int, c_long
-            integer(c_long), value :: number
-            integer(c_int), value :: pid, flags
-            integer(c_long) :: fd
-        end function c_pidfd_open
+        ! LFortran wants one form of it in all modules.
+        function c_syscall(number, a, b, c) bind(C, name='syscall') result(rc)
+            import :: c_long
+            integer(c_long), value :: number, a, b, c
+            integer(c_long) :: rc
+        end function c_syscall
 
         ! A variable of the C library. Only its address is taken, since a
         ! Fortran declaration of it as a variable would create a second one.
@@ -282,22 +270,6 @@ module fortstd_program_posix
 #endif
 
 #ifdef FORTSTD_MACOS
-        function c_pipe_plain(fds) bind(C, name='pipe') result(rc)
-            import :: c_int
-            integer(c_int), intent(out) :: fds(2)
-            integer(c_int) :: rc
-        end function c_pipe_plain
-
-        ! The value is a variable argument, which Apple's ARM processors take
-        ! from memory, so unused arguments fill the remaining registers.
-        function c_control_apple(fd, command, r3, r4, r5, r6, r7, r8, value) bind(C, name='fcntl') &
-                result(rc)
-            import :: c_int, c_long
-            integer(c_int), value :: fd, command
-            integer(c_long), value :: r3, r4, r5, r6, r7, r8, value
-            integer(c_int) :: rc
-        end function c_control_apple
-
         function c_actions_inherit(actions, fd) bind(C, name='posix_spawn_file_actions_addinherit_np') &
                 result(e)
             import :: c_int, c_int64_t
@@ -310,13 +282,6 @@ module fortstd_program_posix
             import :: c_ptr
             type(c_ptr) :: p
         end function c_get_environ
-
-        function c_children(pid, children, size) bind(C, name='proc_listchildpids') result(n)
-            import :: c_int
-            integer(c_int), value :: pid, size
-            integer(c_int), intent(inout) :: children(*)
-            integer(c_int) :: n
-        end function c_children
 
         function c_kqueue() bind(C, name='kqueue') result(fd)
             import :: c_int
@@ -335,43 +300,6 @@ module fortstd_program_posix
     end interface
 
 contains
-
-#ifdef FORTSTD_MACOS
-    integer(c_int) function c_control(fd, command, value) result(rc)
-        integer(c_int), intent(in) :: fd, command, value
-        rc = c_control_apple(fd, command, 0_c_long, 0_c_long, 0_c_long, 0_c_long, 0_c_long, 0_c_long, &
-            int(value, c_long))
-    end function c_control
-#endif
-
-    integer(c_int) function make_pipe(fds) result(e)
-        !! Both ends stay with this program unless `start` passes one on.
-        integer(c_int), intent(out) :: fds(2)
-#ifdef FORTSTD_LINUX
-        integer(c_int), parameter :: O_CLOEXEC = int(o'2000000')
-        e = 0
-        if (c_pipe(fds, O_CLOEXEC) /= 0) e = last_error()
-#endif
-#ifdef FORTSTD_MACOS
-        integer(c_int) :: rc
-        e = 0
-        if (c_pipe_plain(fds) /= 0) then
-            e = last_error()
-        else
-            rc = c_control(fds(1), F_SETFD, FD_CLOEXEC)
-            rc = c_control(fds(2), F_SETFD, FD_CLOEXEC)
-            rc = c_control(fds(2), F_SETNOSIGPIPE, 1_c_int)
-        end if
-#endif
-        if (e /= 0) fds = -1
-    end function make_pipe
-
-    subroutine close_fd(fd)
-        integer(c_int), intent(inout) :: fd
-        integer(c_int) :: e
-        if (fd >= 0) e = host_close(int(fd, int64))
-        fd = -1
-    end subroutine close_fd
 
     subroutine keep(e, result)
         !! The first error wins.
@@ -530,9 +458,10 @@ contains
         run%error%handle = ends(READ_END, 3)
         do k = 1, 3
             rc = maxval(ends(:, k))
-            if (rc >= 0) rc = c_control(rc, F_SETFL, ior(c_control(rc, F_GETFL, 0_c_int), O_NONBLOCK))
+            if (rc >= 0) call keep_from_waiting(rc)
         end do
         e = end_alert(pid, run%alert)
+        if (e == 0 .and. .not. job%leave_descendants) e = guard_add(pid, .not. job%terminal)
         if (e /= 0) then
             rc = c_kill(merge(pid, -pid, job%terminal), SIGKILL)
             rc = c_wait4(pid, rc, 0_c_int, signals)
@@ -580,7 +509,7 @@ contains
         integer(c_int), intent(in) :: pid
         integer(int64), intent(out) :: alert
 #ifdef FORTSTD_LINUX
-        alert = c_pidfd_open(SYS_PIDFD_OPEN, pid, 0_c_int)
+        alert = c_syscall(SYS_PIDFD_OPEN, int(pid, c_long), 0_c_long, 0_c_long)
         e = 0
         if (alert < 0) e = last_error()
 #endif
@@ -594,7 +523,7 @@ contains
             return
         end if
         e = 0
-        rc = c_control(fd, F_SETFD, FD_CLOEXEC)
+        call keep_private(fd)
         change(1) = kevent_t(int(pid, c_intptr_t), EVFILT_PROC, EV_ADD, NOTE_EXIT, 0_c_intptr_t, c_null_ptr)
         if (c_kevent(fd, change, 1_c_int, c_null_ptr, 0_c_int, c_null_ptr) /= 0) then
             e = last_error()
@@ -645,6 +574,7 @@ contains
         if (info(4) == 0) return        ! process number
 #endif
         if (run%group /= NO_HANDLE .and. .not. run%leave_descendants) rc = c_kill(-pid, SIGKILL)
+        if (.not. run%leave_descendants) call guard_remove(pid)
         usage = 0
         do
             rc = c_wait4(pid, status, 0_c_int, usage)
@@ -664,6 +594,11 @@ contains
         run%result%cpu_time = (usage(1) + usage(3)) * 1000000000_int64 + &
             (iand(usage(2), LOW) + iand(usage(4), LOW)) * 1000_int64
         run%result%peak_memory = usage(5) * MEMORY_UNIT
+        ! Linux counts the caller's memory for a program that it starts.
+        if (run%usage%peak_memory > 0 .and. run%result%peak_memory <= own_peak()) &
+            run%result%peak_memory = run%usage%peak_memory
+        run%result%peak_memory = max(run%result%peak_memory, run%usage%peak_memory)
+        run%usage%peak_memory = run%result%peak_memory
         if (run%group /= NO_HANDLE .and. .not. run%leave_descendants) call await_group(pid)
     end function jobs_collect
 
@@ -719,51 +654,16 @@ contains
         end do
     end subroutine add_children
 
-    subroutine append(numbers, number)
-        integer(c_int), allocatable, intent(inout) :: numbers(:)
-        integer(c_int), intent(in) :: number
-        integer(c_int), allocatable :: grown(:)
-        allocate (grown(size(numbers) + 1))
-        grown(1:size(numbers)) = numbers
-        grown(size(grown)) = number
-        call move_alloc(grown, numbers)
-    end subroutine append
-
-    subroutine children_of(pid, children)
-        integer(c_int), intent(in) :: pid
-        integer(c_int), allocatable, intent(out) :: children(:)
-#ifdef FORTSTD_LINUX
-        type(string_list_t) :: threads
-        type(status_t) :: status
-        character(len=:), allocatable :: text
-        character(len=12) :: number
-        integer, allocatable :: kinds(:)
-        integer(c_int) :: child
-        integer :: k, first, last
-        allocate (children(0))
-        write (number, '(i0)') pid
-        call folder_list('/proc/' // trim(number) // '/task', threads, kinds, status)
-        do k = 1, threads%n
-            call file_read_all('/proc/' // trim(number) // '/task/' // threads%items(k)%s // '/children', &
-                text, status)
-            first = 1
-            do
-                last = index(text(first:), ' ') + first - 2
-                if (last < first) exit
-                read (text(first:last), *) child
-                call append(children, child)
-                first = last + 2
-            end do
-        end do
-#endif
-#ifdef FORTSTD_MACOS
-        integer(c_int) :: found(4096)
-        integer(c_int) :: n
-        n = c_children(pid, found, int(4096 * 4, c_int))
-        allocate (children(max(0, n)))
-        children(:) = found(1:max(0, n))
-#endif
-    end subroutine children_of
+    integer(c_int) function jobs_measure(run) result(e)
+        type(program_t), intent(inout) :: run
+        type(program_usage_t) :: now
+        call usage_add(int(run%handle, c_int), 0, now)
+        e = merge(0_c_int, ESRCH, now%user_time >= 0)
+        if (e /= 0) return
+        now%peak_memory = max(now%peak_memory, run%usage%peak_memory)
+        now%written = max(now%written, run%usage%written)
+        run%usage = now
+    end function jobs_measure
 
     subroutine jobs_release(run)
         type(program_t), intent(inout) :: run
@@ -781,7 +681,7 @@ contains
         e = make_pipe(fds)
         if (e /= 0) return
         do k = 1, 2
-            rc = c_control(fds(k), F_SETFL, ior(c_control(fds(k), F_GETFL, 0_c_int), O_NONBLOCK))
+            call keep_from_waiting(fds(k))
         end do
         queue%handle = fds(READ_END)
         queue%waker = fds(WRITE_END)

@@ -66,7 +66,7 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
       `fortstd_file.c` is deleted.
 - [x] Users of this part without own code for it: dat, fluff, fo (`fo_fs.c` deleted), fortcov, FortEdit, fortfem, FortFont, fortjam, FortOffice,
       fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fx (cache and temporary folders) and tx.
-- [x] Programs: start, stop, consumption, queue for waiting. Linux, macOS and Windows, the browser reports `unsupported`.
+- [x] Programs: start, stop, consumption, end with the caller, queue for waiting. Linux, macOS and Windows, the browser reports `unsupported`.
 - [x] Watching folders as a source of the queue. Linux, macOS and Windows.
 - [ ] Common memory of two programs.
 - [ ] Confinement and limits on Linux, starter program. Examination of macOS and Windows.
@@ -78,8 +78,8 @@ Order of the users. Each one deletes its own C in the same change:
 
 | Repository | C lines now | Replaced by |
 |---|---|---|
-| fx | 7,300 | programs, watching, files of the store. The rules of the store become Fortran |
-| fo | 12,100 | programs, waiting, watching, folders. Its process control moves to fx where dat needs it too |
+| fx | 5,900 | files of the store. The rules of the store become Fortran |
+| fo | 10,900 | programs, folders, state of Gremlin |
 | dat, Forty | none, direct calls | files, programs with access lists |
 | fortweb | none, direct calls | network, waiting, watching, programs without `fork` |
 | fortmcp | 50 | waiting |
