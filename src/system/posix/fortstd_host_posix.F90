@@ -1,5 +1,6 @@
-#ifdef FORTSTD_POSIX
 module fortstd_host_posix
+#ifndef FORTSTD_WINDOWS
+#ifdef FORTSTD_POSIX
     !! Files, folders, clock and random bytes on Linux, on macOS and in the
     !! browser through their C library, which in the browser is Emscripten's. Each function returns 0 or the error number of the system.
     use iso_c_binding
@@ -947,5 +948,6 @@ contains
         call get_environment_variable('TMPDIR', path)
     end subroutine host_temporary_folder
 
-end module fortstd_host_posix
 #endif
+#endif
+end module fortstd_host_posix

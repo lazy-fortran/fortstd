@@ -8,17 +8,11 @@ module fortstd_system
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system_types
-#ifdef FORTSTD_POSIX
+    ! Only the module of the system that is built for has contents. fpm compiles
+    ! in the right order for another system too, since no name is behind a macro.
     use fortstd_host_posix
-#endif
-#ifdef FORTSTD_WINDOWS
     use fortstd_host_windows
-#endif
-#ifndef FORTSTD_POSIX
-#ifndef FORTSTD_WINDOWS
     use fortstd_host_none
-#endif
-#endif
     implicit none
     private
 
