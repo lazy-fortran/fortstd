@@ -1,7 +1,9 @@
 module fortstd_hash
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long_long, c_null_char, &
-        c_ptr, c_null_ptr, c_associated
+    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_ptr, c_null_ptr, c_associated
     use, intrinsic :: iso_fortran_env, only: int64
+    use fortstd_status, only: status_t
+    use fortstd_system, only: file_t, file_info_t, file_open, file_info, file_read_at, file_close, &
+        OPEN_READ, KIND_FOLDER
     implicit none
     private
 
@@ -54,27 +56,6 @@ module fortstd_hash
     public :: hash_state_init, hash_state_update, hash_state_final
 
     interface
-        integer(c_int) function c_file_stat(path, size_bytes, mtime) &
-                bind(C, name='fortstd_c_file_stat')
-            import :: c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_long_long), intent(out) :: size_bytes, mtime
-        end function c_file_stat
-
-        integer(c_int) function c_file_read(path, bytes, n) &
-                bind(C, name='fortstd_c_file_read')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-            character(kind=c_char), intent(out) :: bytes(*)
-            integer(c_int), intent(inout) :: n
-        end function c_file_read
-
-        integer(c_int) function c_path_is_dir(path) &
-                bind(C, name='fortstd_c_path_is_dir')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_path_is_dir
-
         integer(c_int) function fortstd_c_sha256_available() bind(C)
             import :: c_int
         end function fortstd_c_sha256_available
@@ -718,56 +699,38 @@ contains
         integer, intent(out) :: n_bytes
         integer, intent(out) :: ierr
         integer, intent(in), optional :: max_bytes
-        character(kind=c_char, len=:), allocatable :: c_path
-        integer(c_long_long) :: file_size, mtime
-        integer(c_int) :: status, count
+        type(file_t) :: file
+        type(file_info_t) :: info
+        type(status_t) :: status, closing
+        integer(int64) :: got
 
         ierr = 1
         n_bytes = 0
-        if (index(path, c_null_char) /= 0) then
-            allocate (bytes(0))
-            return
-        end if
-        c_path = trim(path)//c_null_char
-        status = c_file_stat(c_path, file_size, mtime)
-        if (status /= 0_c_int) then
-            allocate (bytes(0))
-            return
-        end if
-        if (file_size < 0_c_long_long) then
-            allocate (bytes(0))
-            return
-        end if
-        if (c_path_is_dir(c_path) /= 0_c_int) then
-            allocate (bytes(0))
-            return
-        end if
-        if (present(max_bytes)) then
+        allocate (bytes(0))
+        call file_open(file, trim(path), OPEN_READ, status)
+        if (.not. status%ok()) return
+        call file_info(file, info, status)
+        if (status%ok() .and. info%kind /= KIND_FOLDER .and. info%size <= huge(n_bytes)) ierr = 0
+        if (ierr == 0 .and. present(max_bytes)) then
             if (max_bytes < 0) then
-                allocate (bytes(0))
-                return
-            end if
-            if (file_size > int(max_bytes, c_long_long)) then
-                allocate (bytes(0))
+                ierr = 1
+            else if (info%size > max_bytes) then
                 ierr = HASH_SIZE_LIMIT
-                return
             end if
         end if
-        if (file_size > int(huge(count), c_long_long)) then
-            allocate (bytes(0))
-            return
-        end if
-        count = int(file_size, c_int)
-        n_bytes = int(count)
-        allocate (bytes(n_bytes))
-        status = c_file_read(c_path, bytes, count)
-        if (status /= 0_c_int .or. int(count) /= n_bytes) then
+        if (ierr == 0) then
             deallocate (bytes)
-            allocate (bytes(0))
-            n_bytes = 0
-            return
+            allocate (bytes(info%size))
+            call file_read_at(file, 0_int64, bytes, info%size, got, status)
+            if (status%ok() .and. got == info%size) then
+                n_bytes = int(got)
+            else
+                deallocate (bytes)
+                allocate (bytes(0))
+                ierr = 1
+            end if
         end if
-        ierr = 0
+        call file_close(file, closing)
     end subroutine load_file_bytes
 
 end module fortstd_hash

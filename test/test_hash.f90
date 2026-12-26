@@ -7,6 +7,7 @@ program test_hash
         test_assert, test_assert_equal_str
     use fortstd_hash, only: sha256_string, sha256_file, sha256_stream_t, sha256_stream_init, &
         sha256_stream_update, sha256_stream_final, fnv1a_string
+    use fortstd_system, only: folder_temporary
     implicit none
     character(*), parameter :: ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", &
         LONG = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", &
@@ -16,7 +17,7 @@ program test_hash
     character(len=64) :: hex
     character(len=256) :: tmp
     character(kind=c_char) :: part(28)
-    integer :: ierr, u, n, k
+    integer :: ierr, u, k
 
     call test_suite_init(suite, 'fortstd_hash')
     call test_assert_equal_str(suite, sha256_string("abc"), ABC, "SHA-256 of abc")
@@ -27,8 +28,7 @@ program test_hash
         call sha256_stream_update(stream, part, 28)
     end do
     call test_assert_equal_str(suite, sha256_stream_final(stream), LONG, "SHA-256 streamed in two pieces")
-    call get_environment_variable("TMPDIR", tmp, n)
-    if (n == 0) tmp = "/tmp"
+    tmp = folder_temporary()
     open (newunit=u, file=trim(tmp) // "/fortstd-hash.txt", access="stream", form="unformatted", &
         status="replace")
     write (u) "abc"

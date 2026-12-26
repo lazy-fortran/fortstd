@@ -5,11 +5,13 @@ module fortstd_status
     private
 
     integer, parameter, public :: STD_OK = 0, STD_ERR_IO = 1, STD_ERR_FORMAT = 2, &
-        STD_ERR_NOT_FOUND = 3, STD_ERR_UNSUPPORTED = 4, STD_ERR_ARGUMENT = 5
+        STD_ERR_NOT_FOUND = 3, STD_ERR_UNSUPPORTED = 4, STD_ERR_ARGUMENT = 5, &
+        STD_ERR_EXISTS = 6, STD_ERR_DENIED = 7, STD_ERR_BUSY = 8
 
     type, public :: status_t
         integer :: code = STD_OK
         character(len=:), allocatable :: message
+        integer :: system_error = 0     ! number the operating system gave, 0 if none
     contains
         procedure :: ok => status_ok
     end type status_t
