@@ -43,9 +43,10 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | Group | Operations |
 |---|---|
 | system | name, abilities, processor, number of cores, memory, page size, user number, number and identity of a process |
-| file | open, close, read at position, write at position, make permanent, state, change size, set permissions and time, lock, ownership, read whole, replace whole, copy, also with common blocks. Planned: map into memory |
+| file | open, close, read at position, write at position, both also from and to the memory of any variable, map into memory for reading, make permanent, state, change size, set permissions and time, lock, ownership, read whole, replace whole, copy, also with common blocks |
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
 | program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, become another program, own file, arguments and environment in UTF-8, notice a request to stop. Planned: access and limits |
+| threads | loop over independent items in several threads, number of threads that a loop is worth |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
@@ -91,6 +92,17 @@ On FortOS a start with `leave_descendants` fails without the right for it.
 
 `process_identity` tells whether a number noted earlier still means the same process, since systems reuse numbers. `system_catch_stop` turns the first polite request
 to stop into a question that the program answers in its own time. The second one ends it.
+
+`fortstd_parallel` runs a loop in threads that start with it and end with it:
+
+```fortran
+threads = parallel_threads(n, least)            ! at least `least` items for each, OMP_NUM_THREADS is respected
+allocate (work(threads))
+call parallel_do(step, n, threads, c_loc(state))   ! call step(item, thread, context) for item = 1, n
+```
+
+`step` is a module procedure, and thread t takes the items t, t + threads and so on. A loop inside another one stays in its thread, and
+`parallel_threads` returns 1 in a parallel region of OpenMP. So libraries that call each other never use more threads than there are cores.
 
 `follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
 Files and folders created with rights for their owner only, such as 600, are closed to all others on Windows too, except the system and administrators.
@@ -147,6 +159,7 @@ Untrusted programs run on macOS in a virtual machine with the hypervisor of the 
 ```text
 src/system/fortstd_system.F90      files, folders, clock
 src/system/fortstd_program.F90     programs and waiting
+src/system/fortstd_parallel.F90    loops in threads
 src/system/fortstd_*_types.f90
 src/system/<system>/*.F90          posix, windows and none, same procedure names
 test/system/                       one set of tests for all

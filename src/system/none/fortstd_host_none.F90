@@ -3,7 +3,7 @@ module fortstd_host_none
 #ifndef FORTSTD_WINDOWS
     !! A system without a version of its own: every operation reports that it
     !! is unsupported. The clock comes from standard Fortran.
-    use iso_c_binding, only: c_int, c_char
+    use iso_c_binding, only: c_int, c_char, c_ptr, c_null_ptr
     use iso_fortran_env, only: int64
     use fortstd_status
     use fortstd_string, only: string_list_t
@@ -11,7 +11,7 @@ module fortstd_host_none
     implicit none
     private
 
-    public :: host_open, host_close, host_read, host_write, host_sync, host_resize, host_lock, &
+    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
@@ -54,6 +54,19 @@ contains
         got = 0
         e = MISSING
     end function host_write
+
+    integer(c_int) function host_map(handle, n, address) result(e)
+        integer(int64), intent(in) :: handle, n
+        type(c_ptr), intent(out) :: address
+        address = c_null_ptr
+        e = MISSING
+    end function host_map
+
+    integer(c_int) function host_unmap(address, n) result(e)
+        type(c_ptr), intent(in) :: address
+        integer(int64), intent(in) :: n
+        e = MISSING
+    end function host_unmap
 
     integer(c_int) function host_sync(handle) result(e)
         integer(int64), intent(in) :: handle

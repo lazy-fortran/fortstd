@@ -3,8 +3,8 @@ module fortstd_system
     !! A name given with a folder `at` starts there, any other name is read as
     !! in an `open` statement. Blanks at the end belong to a name. Folders and
     !! files stay open until they are closed.
-    use iso_c_binding, only: c_int, c_char, c_null_char
-    use iso_fortran_env, only: int64
+    use iso_c_binding, only: c_int, c_char, c_null_char, c_ptr, c_loc, c_f_pointer
+    use iso_fortran_env, only: int8, int64
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system_types
@@ -15,13 +15,15 @@ module fortstd_system
     public :: KIND_FILE, KIND_FOLDER, KIND_LINK, KIND_OTHER
     public :: OPEN_READ, OPEN_WRITE, OPEN_READ_WRITE
     public :: MUST_EXIST, CREATE_IF_MISSING, CREATE_OR_EMPTY, MUST_CREATE
-    public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_START_PROGRAMS
-    public :: file_t, folder_t, file_info_t
+    public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_START_PROGRAMS, &
+        CAN_MAP_FILES, CAN_USE_THREADS
+    public :: file_t, file_map_t, folder_t, file_info_t
 
     public :: system_can, system_cores, system_memory, system_memory_free, system_page_size, system_process_id, &
         system_parent_id, system_user_id, system_is_terminal, system_name, system_set_variable, &
         system_processor, system_catch_stop, system_stop_requested, process_identity
-    public :: file_open, file_close, file_read_at, file_write_at, file_sync, file_resize, file_lock, &
+    public :: file_open, file_close, file_read_at, file_write_at, file_read_into, file_write_from, &
+        file_map, file_unmap, file_sync, file_resize, file_lock, &
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
         file_set_permissions, file_set_modified, file_remove, file_is_program, file_is_own
     public :: folder_open, folder_close, folder_exists, folder_list, folder_create, folder_remove, &
@@ -41,6 +43,7 @@ module fortstd_system
     integer, parameter :: ORDINARY_FILE = int(o'666'), ORDINARY_FOLDER = int(o'777')
     integer(int64), parameter :: BLOCK = 65536
     integer, parameter :: EXCHANGES = 100    ! of a name while it is opened
+    integer(int8), target, save :: nothing(0)
 
 contains
 
@@ -275,6 +278,20 @@ contains
         call report(status, e, 'read')
     end subroutine file_read_at
 
+    subroutine file_read_into(file, offset, buffer, n, got, status)
+        !! `file_read_at` into the memory of any variable, for example c_loc(field).
+        type(file_t), intent(in) :: file
+        integer(int64), intent(in) :: offset, n
+        type(c_ptr), intent(in) :: buffer
+        integer(int64), intent(out) :: got
+        type(status_t), intent(out) :: status
+        character(kind=c_char), pointer :: bytes(:)
+        got = 0
+        if (n <= 0) return
+        call c_f_pointer(buffer, bytes, [n])
+        call file_read_at(file, offset, bytes, n, got, status)
+    end subroutine file_read_into
+
     subroutine file_write_at(file, offset, buffer, n, status)
         type(file_t), intent(in) :: file
         integer(int64), intent(in) :: offset, n
@@ -291,6 +308,50 @@ contains
         end do
         call report(status, e, 'write')
     end subroutine file_write_at
+
+    subroutine file_write_from(file, offset, buffer, n, status)
+        !! `file_write_at` from the memory of any variable.
+        type(file_t), intent(in) :: file
+        integer(int64), intent(in) :: offset, n
+        type(c_ptr), intent(in) :: buffer
+        type(status_t), intent(out) :: status
+        character(kind=c_char), pointer :: bytes(:)
+        if (n <= 0) return
+        call c_f_pointer(buffer, bytes, [n])
+        call file_write_at(file, offset, bytes, n, status)
+    end subroutine file_write_from
+
+    subroutine file_map(file, map, status)
+        !! The whole content as memory, which the system reads when it is used.
+        !! It stays after the file is closed, until `file_unmap`. The program
+        !! ends if it touches bytes that another one has cut off meanwhile.
+        type(file_t), intent(in) :: file
+        type(file_map_t), intent(out) :: map
+        type(status_t), intent(out) :: status
+        type(file_info_t) :: info
+        type(c_ptr) :: address
+        call file_info(file, info, status)
+        if (.not. status%ok()) return
+        if (info%kind /= KIND_FILE) then
+            status = status_fail(STD_ERR_ARGUMENT, 'map: not a file')
+            return
+        end if
+        map%bytes => nothing                 ! no system maps zero bytes
+        if (info%size == 0) return
+        call report(status, host_map(file%handle, info%size, address), 'map')
+        nullify (map%bytes)
+        if (status%ok()) call c_f_pointer(address, map%bytes, [info%size])
+    end subroutine file_map
+
+    subroutine file_unmap(map, status)
+        !! Nothing may point to the bytes any more.
+        type(file_map_t), intent(inout) :: map
+        type(status_t), intent(out) :: status
+        if (.not. associated(map%bytes)) return
+        if (size(map%bytes) > 0) &
+            call report(status, host_unmap(c_loc(map%bytes), size(map%bytes, kind=int64)), 'unmap')
+        nullify (map%bytes)
+    end subroutine file_unmap
 
     subroutine file_sync(file, status)
         !! Returns when the content has been handed to the disk.
