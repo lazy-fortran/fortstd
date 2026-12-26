@@ -2,7 +2,8 @@
 
 All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
 macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). The module `fortstd_system` contains
-files, folders, clock, random bytes and the search for programs on Linux, macOS, Windows and in the browser. The other groups are design. The order of work is step D5 of
+files, folders, clock, random bytes and the search for programs on Linux, macOS, Windows and in the browser. `fortstd_program` starts programs and waits for them and their
+pipes on Linux, macOS and Windows. The other groups are design. The order of work is step D5 of
 [PLAN.md](PLAN.md).
 
 ```text
@@ -44,8 +45,8 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | system | name, abilities, number of cores, memory, page size, process and user number |
 | file | open, close, read at position, write at position, make permanent, state, change size, set permissions and time, lock, read whole, replace whole, copy. Planned: map into memory |
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, free space, temporary folder. Planned: hard link |
-| program | find in `PATH`. Planned: start, stop with all descendants, end and consumption |
-| waiting | create queue, add source, wait with time limit |
+| program | find in `PATH`, start, stop with descendants, result with consumption, run to the end, own arguments and environment in UTF-8. Planned: access and limits |
+| waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder |
 | memory | common memory of two programs |
 | network | connect, listen, accept, send, receive |
@@ -56,18 +57,34 @@ Starting a program takes one record:
 
 ```fortran
 type :: job_t
-   type(string_t) :: program
-   type(string_t), allocatable :: arguments(:), environment(:)
-   type(folder_t) :: folder                      ! working folder of the program
-   type(access_t), allocatable :: access(:)      ! folder or file: read, write, execute
-   type(stream_t) :: input, output, error
-   type(limits_t) :: limits                      ! time, memory, cores, network yes or no
-   logical :: must_confine = .true.              ! error if the system cannot enforce access and limits
-end type
+   character(len=:), allocatable :: program         ! a path, or a name that is searched in PATH
+   type(string_list_t) :: arguments
+   type(string_list_t), allocatable :: environment  ! NAME=value. The caller's, if not allocated
+   type(folder_t) :: folder                         ! working folder. The caller's, if not open
+   type(stream_t) :: input, output, error           ! nothing, the caller's, a file or a pipe
+   logical :: terminal                              ! may use the caller's terminal, such as an editor
+   logical :: leave_descendants                     ! what it started may outlive it
+end type job_t
 ```
 
-With `must_confine = .false.`, the result lists every restriction that was not enforced. If the caller ends, its jobs are stopped.
-The starter adds the files that the program needs to load.
+`program_run` starts a program, feeds and collects its streams and returns at its end or at a time limit. For a dialogue or several programs
+a queue reports what happened:
+
+```fortran
+job%program = 'gfortran'
+job%output%kind = STREAM_PIPE
+call program_start(run, job, status)
+call queue_open(queue, status)
+call queue_read(queue, run%output, OUTPUT, status)     ! OUTPUT and COMPILER are numbers of the caller
+call queue_program(queue, run, COMPILER, status)
+call queue_wait(queue, event, status, limit)           ! event%kind, event%tag, event%text
+```
+
+A program and its descendants end with `program_close`, and descendants also end with the program itself unless `leave_descendants` is set.
+
+Confinement adds `access` (folder or file: read, write, execute), `limits` (memory, cores, network) and `must_confine` to the record. With `must_confine = .true.`
+a start fails if the system cannot enforce them, otherwise the result lists every restriction that was not enforced.
+The starter adds the files that the program needs to load. If the caller ends without closing its programs, Windows stops them. Linux and macOS do not yet.
 
 FortOS enforces `access` and `limits` always. The other systems enforce what they can:
 
@@ -75,8 +92,8 @@ FortOS enforces `access` and `limits` always. The other systems enforce what the
 |---|---|---|---|---|---|
 | files, clock, random | yes | yes | yes | in memory | yes |
 | start programs | yes | yes | yes | no | yes |
-| stop all descendants | with a control group or a process namespace, otherwise as macOS | process group, descendants that leave it are missed | yes, job object | no | yes |
-| wait for all sources at one place | `epoll` | `kqueue` | completion port | events | queue |
+| stop all descendants | process group and tree of processes. A descendant that leaves both is missed until control groups are used | process group and tree of processes | yes, job object | no | yes |
+| wait for all sources at one place | `poll` | `poll` | completion port | events | queue |
 | watch folders | `inotify` | file events | change notice | no | yes |
 | confine files | Landlock: opening, changing, executing. Metadata stay readable | `sandbox-exec`, which Apple marks as deprecated, otherwise a virtual machine | to be examined | always | always |
 | block the network | network namespace or system call filter | `sandbox-exec` | to be examined | no | always |
@@ -104,8 +121,9 @@ Untrusted programs run on macOS in a virtual machine with the hypervisor of the 
 ## Implementation
 
 ```text
-src/system/fortstd_system.F90      operations and status
-src/system/fortstd_system_types.f90
+src/system/fortstd_system.F90      files, folders, clock
+src/system/fortstd_program.F90     programs and waiting
+src/system/fortstd_*_types.f90
 src/system/<system>/*.F90          posix, windows and none, same procedure names
 test/system/                       one set of tests for all
 ```
@@ -119,9 +137,13 @@ test/system/                       one set of tests for all
   ([GCC bug 113797](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=113797)).
 - No C source. Programs start through `posix_spawn` on Linux and macOS, tested from Fortran, and through `CreateProcessW` on Windows. `fork` from Fortran is not used, since only few functions are safe after it.
 - Confinement on Linux is set up by a small starter program that restricts itself and then becomes the requested program.
-- Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, `close_range` in the starter on Linux, a list of handles on Windows.
+- Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, a list of handles on Windows. On Linux fortstd marks its own files, and a file that
+  foreign C code opened without the mark is passed on until the starter closes it.
+- The end of a program is a source for `poll` through `pidfd_open` on Linux and one `kqueue` for each program on macOS.
+- Windows measures a program with its descendants through its job object. Wine does not, so consumption is 0 there.
+- `get_command_argument` of gfortran gives the code page of the system on Windows. `program_arguments` gives UTF-8.
 - The error number is read directly after each call, through `__errno_location` on Linux and `__error` on macOS.
-- File events of macOS arrive through a callback and are forwarded to `kqueue`. Windows uses named pipes, because others cannot be waited for in the completion port.
+- Windows uses named pipes, because others cannot be waited for in the completion port.
 - With ffc on Linux and without a C library, the runtime library of ffc supplies the C functions listed here under the same names.
 - The present C in fx and fo contains many solved special cases for all three systems. Each moved operation takes its test along or gets one first.
 - `fortstd_sha256.c` uses special instructions of the processor and stays until ffc offers them. The portable Fortran path is then the reference.

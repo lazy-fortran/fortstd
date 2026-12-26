@@ -1,4 +1,6 @@
 module fortstd_cli
+    use fortstd_program, only: program_arguments
+    use fortstd_string, only: string_list_t
     implicit none
     private
 
@@ -21,7 +23,7 @@ contains
         character(len=*), intent(in), optional :: args(:)
         integer :: i
         integer :: count
-        character(len=MAX_ARG_LEN) :: arg
+        type(string_list_t) :: given
 
         c%args = ' '
         c%n_args = 0
@@ -34,13 +36,13 @@ contains
                 c%args(i) = trim(args(i))
             end do
         else
-            count = min(command_argument_count(), MAX_ARGS)
+            call program_arguments(given)
+            count = min(given%n, MAX_ARGS)
             call get_command_argument(0, c%program_name)
             c%program_name = trim(c%program_name)
             c%n_args = count
             do i = 1, count
-                call get_command_argument(i, arg)
-                c%args(i) = trim(arg)
+                c%args(i) = given%items(i)%s
             end do
         end if
     end subroutine cli_init

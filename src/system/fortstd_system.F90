@@ -8,18 +8,14 @@ module fortstd_system
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system_types
-    ! Only the module of the system that is built for has contents. fpm compiles
-    ! in the right order for another system too, since no name is behind a macro.
-    use fortstd_host_posix
-    use fortstd_host_windows
-    use fortstd_host_none
+    use fortstd_host
     implicit none
     private
 
     public :: KIND_FILE, KIND_FOLDER, KIND_LINK, KIND_OTHER
     public :: OPEN_READ, OPEN_WRITE, OPEN_READ_WRITE
     public :: MUST_EXIST, CREATE_IF_MISSING, CREATE_OR_EMPTY, MUST_CREATE
-    public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS
+    public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_START_PROGRAMS
     public :: file_t, folder_t, file_info_t
 
     public :: system_can, system_cores, system_memory, system_page_size, system_process_id, &
@@ -93,37 +89,6 @@ contains
         integer, intent(in) :: stream
         system_is_terminal = host_is_terminal(stream)
     end function system_is_terminal
-
-    subroutine report(st, number, action, name)
-        type(status_t), intent(out) :: st
-        integer(c_int), intent(in) :: number
-        character(*), intent(in) :: action
-        character(*), intent(in), optional :: name
-        character(len=:), allocatable :: text
-        if (number == 0) return
-        call host_error_text(number, text)
-        st%code = host_error_code(number)
-        st%system_error = number
-        if (present(name)) then
-            st%message = action // ' ' // name // ': ' // text
-        else
-            st%message = action // ': ' // text
-        end if
-    end subroutine report
-
-    logical function usable(name, action, st)
-        !! The system would cut a name at a NUL and take another file.
-        character(*), intent(in) :: name, action
-        type(status_t), intent(out) :: st
-        usable = .false.
-        if (len(name) == 0) then
-            st = status_fail(STD_ERR_NOT_FOUND, action // ': empty name')
-        else if (index(name, c_null_char) > 0) then
-            st = status_fail(STD_ERR_ARGUMENT, action // ': NUL in the name')
-        else
-            usable = .true.
-        end if
-    end function usable
 
     ! files
 

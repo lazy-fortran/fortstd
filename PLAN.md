@@ -66,8 +66,8 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
       `fortstd_file.c` is deleted.
 - [x] Users of this part without own code for it: dat, fluff, fo (`fo_fs.c` deleted), fortcov, FortEdit, fortfem, FortFont, fortjam, FortOffice,
       fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fx (cache and temporary folders) and tx.
-- [ ] Programs: start, stop, consumption, queue for waiting, watching folders, common memory. Linux and macOS.
-- [ ] Windows for programs, waiting and watching, from the present code in fx and fo, before fx deletes its C.
+- [x] Programs: start, stop, consumption, queue for waiting. Linux, macOS and Windows, the browser reports `unsupported`.
+- [ ] Watching folders and common memory.
 - [ ] Confinement and limits on Linux, starter program. Examination of macOS and Windows.
 - [ ] Network and terminal.
 - [ ] Check in the shared CI that no other repository declares system functions or adds C for them, with a list of

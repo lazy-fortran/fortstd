@@ -17,7 +17,7 @@ module fortstd_host_windows
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
         host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
-        host_is_program
+        host_is_program, wide, narrow
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
     integer(HND), parameter :: INVALID = -1
@@ -932,7 +932,7 @@ contains
         !! Links need a right that ordinary users may lack, and only the
         !! read-only mark exists of the permissions.
         integer, intent(in) :: ability
-        host_can = ability == CAN_USE_FILES
+        host_can = ability == CAN_USE_FILES .or. ability == CAN_START_PROGRAMS
     end function host_can
 
     integer function host_error_code(number) result(code)
