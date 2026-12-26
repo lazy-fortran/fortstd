@@ -64,6 +64,7 @@ module fortstd_program_types
         integer(int64) :: handle = NO_HANDLE
         integer(int64) :: group = NO_HANDLE     ! what stops the descendants too
         integer(int64) :: alert = NO_HANDLE     ! becomes ready at the end
+        integer(int64) :: started = 0
         type(pipe_t) :: input, output, error
         logical :: ended = .false., stopping = .false., leave_descendants = .false.
         type(program_result_t) :: result

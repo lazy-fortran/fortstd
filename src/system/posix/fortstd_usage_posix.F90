@@ -7,12 +7,12 @@ module fortstd_usage_posix
     use iso_fortran_env, only: int64
     use fortstd_program_types, only: program_usage_t
     use fortstd_status, only: status_t
-    use fortstd_string, only: string_list_t
-    use fortstd_system, only: file_read_all, folder_list
+    use fortstd_system, only: file_read_all
+    use fortstd_family_posix
     implicit none
     private
 
-    public :: append, children_of, usage_add, own_peak
+    public :: usage_add, own_peak
 
     integer, parameter :: DEEPEST = 64
 #ifdef FORTSTD_LINUX
@@ -33,13 +33,6 @@ module fortstd_usage_posix
 #endif
 
 #ifdef FORTSTD_MACOS
-        function c_children(pid, children, size) bind(C, name='proc_listchildpids') result(n)
-            import :: c_int
-            integer(c_int), value :: pid, size
-            integer(c_int), intent(inout) :: children(*)
-            integer(c_int) :: n
-        end function c_children
-
         function c_process_usage(pid, version, usage) bind(C, name='proc_pid_rusage') result(rc)
             import :: c_int, c_int64_t
             integer(c_int), value :: pid, version
@@ -143,15 +136,6 @@ contains
     end subroutine usage_of
 
 #ifdef FORTSTD_LINUX
-    pure function process_file(pid, name) result(path)
-        integer(c_int), intent(in) :: pid
-        character(*), intent(in) :: name
-        character(len=:), allocatable :: path
-        character(len=12) :: number
-        write (number, '(i0)') pid
-        path = '/proc/' // trim(number) // '/' // name
-    end function process_file
-
     pure integer(int64) function number_after(text, words) result(number)
         !! The number behind that many words.
         character(*), intent(in) :: text
@@ -175,49 +159,6 @@ contains
         end do
     end function number_after
 #endif
-
-    subroutine append(numbers, number)
-        integer(c_int), allocatable, intent(inout) :: numbers(:)
-        integer(c_int), intent(in) :: number
-        integer(c_int), allocatable :: grown(:)
-        allocate (grown(size(numbers) + 1))
-        grown(1:size(numbers)) = numbers
-        grown(size(grown)) = number
-        call move_alloc(grown, numbers)
-    end subroutine append
-
-    subroutine children_of(pid, children)
-        integer(c_int), intent(in) :: pid
-        integer(c_int), allocatable, intent(out) :: children(:)
-#ifdef FORTSTD_LINUX
-        type(string_list_t) :: threads
-        type(status_t) :: status
-        character(len=:), allocatable :: text
-        integer, allocatable :: kinds(:)
-        integer(c_int) :: child
-        integer :: k, first, last
-        allocate (children(0))
-        call folder_list(process_file(pid, 'task'), threads, kinds, status)
-        do k = 1, threads%n
-            call file_read_all(process_file(pid, 'task/' // threads%items(k)%s // '/children'), text, status)
-            first = 1
-            do
-                last = index(text(first:), ' ') + first - 2
-                if (last < first) exit
-                read (text(first:last), *) child
-                call append(children, child)
-                first = last + 2
-            end do
-        end do
-#endif
-#ifdef FORTSTD_MACOS
-        integer(c_int) :: found(4096)
-        integer(c_int) :: n
-        n = c_children(pid, found, int(4096 * 4, c_int))
-        allocate (children(max(0, n)))
-        children(:) = found(1:max(0, n))
-#endif
-    end subroutine children_of
 #endif
 #endif
 #endif

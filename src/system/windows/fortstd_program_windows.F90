@@ -13,7 +13,7 @@ module fortstd_program_windows
     implicit none
     private
 
-    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, &
+    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
         jobs_environment, jobs_arguments
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
 
@@ -754,6 +754,17 @@ contains
         if (e == 0) e = outcome(w_query_job(int(run%group, HND), JOB_LIMITS, limits, 144_DW, c_null_ptr))
         run%usage%peak_memory = limits(18)
     end function jobs_measure
+
+    integer(c_int) function jobs_hold(file) result(e)
+        integer(int64), intent(in) :: file
+        ! Windows ends the programs together with the caller.
+        e = 0
+    end function jobs_hold
+
+    integer(c_int) function jobs_let_go(file) result(e)
+        integer(int64), intent(in) :: file
+        e = 0
+    end function jobs_let_go
 
     subroutine jobs_release(run)
         type(program_t), intent(inout) :: run

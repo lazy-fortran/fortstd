@@ -4,28 +4,33 @@ module fortstd_guard_posix
 #ifdef FORTSTD_POSIX
     !! Ends the programs of a caller that has ended itself, however that
     !! happened. A small process, the guard, waits at a pipe whose other end
-    !! only the caller holds. It starts with the first program.
+    !! only the caller holds. It starts with the first program and keeps the
+    !! chosen files open, with their locks, until those programs have ended.
     use iso_c_binding
+    use iso_fortran_env, only: int64
+    use fortstd_family_posix, only: family_kill, session_end, is_there
     use fortstd_host_posix, only: last_error
+    use fortstd_system, only: time_sleep
     use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting
     implicit none
     private
 
-    public :: guard_add, guard_remove
+    public :: guard_add, guard_remove, guard_hold, guard_let_go
 
-    integer(c_int), parameter :: EINTR = 4, SIGKILL = 9
-    integer(c_int), parameter :: ALONE = 1, GROUP = 2, ENDED = 3
-    integer, parameter :: LONGEST_LIST = 4096
+    integer(c_int), parameter :: EINTR = 4
+    integer(c_int), parameter :: ALONE = 1, GROUP = 2, ENDED = 3, LET_GO = 4, RETIRED = 5
 #ifdef FORTSTD_LINUX
-    integer(c_int), parameter :: SIGSTOP = 19, SIG_SETMASK = 2
+    integer(c_int), parameter :: SIG_SETMASK = 2
     integer(c_long), parameter :: SYS_CLOSE_RANGE = 436
 #endif
 #ifdef FORTSTD_MACOS
-    integer(c_int), parameter :: SIGSTOP = 17, SIG_SETMASK = 3
+    integer(c_int), parameter :: SIG_SETMASK = 3
 #endif
 
     integer(c_int), save :: pipe(2) = -1        ! read by the guard, written by its caller
     integer(c_int), save :: caller = -1
+    integer(c_int), allocatable, save :: programs(:, :)     ! number and ALONE or GROUP
+    integer(c_int), allocatable, save :: held(:)            ! open files
 
     interface
         function c_fork() bind(C, name='fork') result(pid)
@@ -76,12 +81,6 @@ module fortstd_guard_posix
             integer(c_size_t) :: done
         end function c_write
 
-        function c_kill(pid, number) bind(C, name='kill') result(rc)
-            import :: c_int
-            integer(c_int), value :: pid, number
-            integer(c_int) :: rc
-        end function c_kill
-
         function c_sigfillset(signals) bind(C, name='sigfillset') result(rc)
             import :: c_int, c_int64_t
             integer(c_int64_t), intent(inout) :: signals(*)
@@ -103,12 +102,6 @@ module fortstd_guard_posix
             integer(c_long) :: rc
         end function c_syscall
 
-        function c_open(path, flags, mode) bind(C, name='open') result(fd)
-            import :: c_int, c_char
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_int), value :: flags, mode
-            integer(c_int) :: fd
-        end function c_open
 #endif
 
 #ifdef FORTSTD_MACOS
@@ -117,12 +110,6 @@ module fortstd_guard_posix
             integer(c_int) :: n
         end function c_table_size
 
-        function c_children(pid, children, size) bind(C, name='proc_listchildpids') result(n)
-            import :: c_int
-            integer(c_int), value :: pid, size
-            integer(c_int), intent(out) :: children(*)
-            integer(c_int) :: n
-        end function c_children
 #endif
     end interface
 
@@ -131,11 +118,16 @@ contains
     integer(c_int) function guard_add(pid, with_group) result(e)
         integer(c_int), intent(in) :: pid
         logical, intent(in) :: with_group
+        integer(c_int) :: what
+        what = merge(GROUP, ALONE, with_group)
         e = 0
         !$omp critical (fortstd_guard)
-        ! After a fork by foreign code the guard belongs to another process.
-        if (caller /= c_getpid()) e = guard_start()
-        if (e == 0) call tell(pid, merge(GROUP, ALONE, with_group))
+        call check_caller()
+        if (caller == -1) e = guard_start()
+        if (e == 0) then
+            call tell(pid, what)
+            call note(pid, what)
+        end if
         !$omp end critical (fortstd_guard)
     end function guard_add
 
@@ -143,24 +135,94 @@ contains
         !! To be called while the number still belongs to the program.
         integer(c_int), intent(in) :: pid
         !$omp critical (fortstd_guard)
-        if (caller == c_getpid()) call tell(pid, ENDED)
+        call check_caller()
+        if (caller /= -1) then
+            call tell(pid, ENDED)
+            call note(pid, ENDED)
+        end if
         !$omp end critical (fortstd_guard)
     end subroutine guard_remove
 
-    subroutine tell(pid, what)
-        integer(c_int), intent(in) :: pid, what
-        integer(c_int), target :: note(2)
+    integer(c_int) function guard_hold(file) result(e)
+        !! The guard has the files that were open when it started, so a new one
+        !! takes over.
+        integer(int64), intent(in) :: file
+        integer(c_int) :: old
+        !$omp critical (fortstd_guard)
+        call check_caller()
+        held = [held, int(file, c_int)]
+        old = pipe(2)
+        pipe(2) = -1
+        e = guard_start()
+        if (e /= 0) then
+            held = held(:size(held) - 1)
+            pipe(2) = old
+        else if (old /= -1) then
+            call tell(0_c_int, RETIRED, old)
+            call close_fd(old)
+        end if
+        !$omp end critical (fortstd_guard)
+    end function guard_hold
+
+    integer(c_int) function guard_let_go(file) result(e)
+        integer(int64), intent(in) :: file
+        e = 0
+        !$omp critical (fortstd_guard)
+        call check_caller()
+        held = pack(held, held /= int(file, c_int))
+        if (caller /= -1) call tell(int(file, c_int), LET_GO)
+        !$omp end critical (fortstd_guard)
+    end function guard_let_go
+
+    subroutine check_caller()
+        !! After a fork by foreign code the guard belongs to another process,
+        !! and so do the programs and the files it holds.
+        if (caller == c_getpid()) return
+        caller = -1
+        call close_fd(pipe(1))
+        call close_fd(pipe(2))
+        if (allocated(programs)) deallocate (programs, held)
+        allocate (programs(2, 0), held(0))
+    end subroutine check_caller
+
+    subroutine tell(number, what, to)
+        integer(c_int), intent(in) :: number, what
+        integer(c_int), intent(in), optional :: to
+        integer(c_int), target :: message(2)
+        integer(c_int) :: fd
         integer(c_size_t) :: done
-        note = [pid, what]
-        done = c_write(pipe(2), c_loc(note), 8_c_size_t)
+        message = [number, what]
+        fd = pipe(2)
+        if (present(to)) fd = to
+        done = c_write(fd, c_loc(message), 8_c_size_t)
     end subroutine tell
+
+    subroutine note(pid, what)
+        !! Adds a program to the list or removes it.
+        integer(c_int), intent(in) :: pid, what
+        integer(c_int), allocatable :: rest(:, :)
+        integer :: n, k
+        n = 0
+        allocate (rest(2, size(programs, 2) + 1))
+        do k = 1, size(programs, 2)
+            if (programs(1, k) == pid) cycle
+            n = n + 1
+            rest(:, n) = programs(:, k)
+        end do
+        if (what /= ENDED) then
+            n = n + 1
+            rest(:, n) = [pid, what]
+        end if
+        programs = rest(:, :n)
+    end subroutine note
 
     integer(c_int) function guard_start() result(e)
         integer(c_int64_t) :: all_signals(16), before(16)
-        integer(c_int) :: pid, rc
-        call close_pipe()
-        e = make_pipe(pipe)
+        integer(c_int) :: pid, rc, fds(2), before_this
+        before_this = pipe(1)
+        e = make_pipe(fds)
         if (e /= 0) return
+        pipe = fds
         ! The caller keeps the read end open too, so that writing to a guard
         ! that somebody stopped neither ends nor blocks the caller.
         call keep_from_waiting(pipe(2))
@@ -171,156 +233,79 @@ contains
         if (pid == 0) call guard_run()
         if (pid < 0) e = last_error()
         rc = c_sigmask(SIG_SETMASK, before, all_signals)
-        if (e /= 0) call close_pipe()
-        caller = c_getpid()
-        if (e /= 0) caller = -1
-
-    contains
-
-        subroutine close_pipe()
+        if (e /= 0) then
             call close_fd(pipe(1))
             call close_fd(pipe(2))
-        end subroutine close_pipe
+            pipe(1) = before_this
+        else
+            call close_fd(before_this)
+            caller = c_getpid()
+        end if
     end function guard_start
 
-    ! The guard. Another thread of the caller may have held any lock during the
-    ! fork, so from here on nothing is allocated, read or written by Fortran.
+    ! The guard. See fortstd_family_posix for what it may do.
 
     subroutine guard_run()
-        integer(c_int) :: numbers(LONGEST_LIST), rc
-        integer(c_int), target :: notes(2, 512)
-        logical :: groups(LONGEST_LIST)
+        integer(c_int), target :: messages(2, 512)
+        integer(c_int) :: rc
         integer(c_size_t) :: got
-        integer :: n, k, j
+        integer :: k
+        logical :: ended
         rc = c_setsid()
         rc = c_dup2(pipe(1), 0_c_int)
         call close_others()
-        n = 0
         do
-            got = c_read(0_c_int, c_loc(notes), 4096_c_size_t)
+            got = c_read(0_c_int, c_loc(messages), 4096_c_size_t)
             if (got < 0) then
                 if (last_error() == EINTR) cycle
             end if
             if (got <= 0) exit
             do k = 1, int(got / 8)
-                if (notes(2, k) /= ENDED) then
-                    if (n == LONGEST_LIST) cycle
-                    n = n + 1
-                    numbers(n) = notes(1, k)
-                    groups(n) = notes(2, k) == GROUP
-                    cycle
-                end if
-                do j = 1, n
-                    if (numbers(j) /= notes(1, k)) cycle
-                    numbers(j) = numbers(n)
-                    groups(j) = groups(n)
-                    n = n - 1
-                    exit
-                end do
+                select case (messages(2, k))
+                case (RETIRED); call c_exit(0_c_int)
+                case (LET_GO); rc = c_close(messages(1, k))
+                case default; call note(messages(1, k), messages(2, k))
+                end select
             end do
         end do
-        do k = 1, n
-            call end_family(numbers(k), 0)
-            if (groups(k)) rc = c_kill(-numbers(k), SIGKILL)
+        do k = 1, size(programs, 2)
+            call family_kill(programs(1, k))
+        end do
+        ! Whoever waits for a lock that is held here relies on their end.
+        do
+            ended = .true.
+            do k = 1, size(programs, 2)
+                if (programs(2, k) == GROUP) then
+                    call session_end(programs(1, k), .false., ended)
+                    if (.not. ended) exit
+                end if
+                ended = .not. is_there(programs(1, k))
+                if (.not. ended) exit
+            end do
+            if (ended) exit
+            call time_sleep(1000000_int64)
         end do
         call c_exit(0_c_int)
     end subroutine guard_run
 
     subroutine close_others()
         !! Otherwise a reader of the caller's output would wait for the guard.
-        integer(c_int) :: fd, rc
+        integer(c_int) :: fd, last, rc
 #ifdef FORTSTD_LINUX
-        if (c_syscall(SYS_CLOSE_RANGE, 1_c_long, 2147483647_c_long, 0_c_long) == 0) return
-        do fd = 1, 65535
-            rc = c_close(fd)
-        end do
-#endif
-#ifdef FORTSTD_MACOS
-        do fd = 1, min(c_table_size(), 65536)
-            rc = c_close(fd)
-        end do
-#endif
-    end subroutine close_others
-
-    recursive subroutine end_family(pid, depth)
-        !! Descendants can have a session of their own. Nobody in the family can
-        !! start another process while it is collected.
-        integer(c_int), intent(in) :: pid
-        integer, intent(in) :: depth
-        integer(c_int) :: children(256), rc
-        integer :: n, k
-        rc = c_kill(pid, SIGSTOP)
-        if (rc /= 0) return
-        call children_of(pid, children, n)
-        if (depth < 64) then
-            do k = 1, n
-                call end_family(children(k), depth + 1)
-            end do
+        last = 65535
+        if (size(held) == 0) then
+            if (c_syscall(SYS_CLOSE_RANGE, 1_c_long, 2147483647_c_long, 0_c_long) == 0) return
+        else if (c_syscall(SYS_CLOSE_RANGE, maxval(held) + 1_c_long, 2147483647_c_long, 0_c_long) == 0) then
+            last = maxval(held)
         end if
-        rc = c_kill(pid, SIGKILL)
-    end subroutine end_family
-
-    subroutine children_of(pid, children, n)
-        integer(c_int), intent(in) :: pid
-        integer(c_int), intent(out) :: children(256)
-        integer, intent(out) :: n
-#ifdef FORTSTD_LINUX
-        character(kind=c_char), target :: path(64), text(4096)
-        integer(c_size_t) :: got
-        integer(c_int) :: fd, rc, child
-        integer :: k, length
-        length = 0
-        call add('/proc/')
-        call add_number(pid)
-        call add('/task/')
-        call add_number(pid)
-        call add('/children' // c_null_char)
-        n = 0
-        fd = c_open(path, 0_c_int, 0_c_int)
-        if (fd < 0) return
-        got = c_read(fd, c_loc(text), 4096_c_size_t)
-        rc = c_close(fd)
-        child = 0
-        do k = 1, int(got)
-            if (text(k) >= '0' .and. text(k) <= '9') then
-                child = 10 * child + ichar(text(k)) - ichar('0')
-            else
-                if (child > 0 .and. n < size(children)) then
-                    n = n + 1
-                    children(n) = child
-                end if
-                child = 0
-            end if
-        end do
-
-    contains
-
-        subroutine add(part)
-            character(*), intent(in) :: part
-            integer :: i
-            do i = 1, len(part)
-                path(length + i) = part(i:i)
-            end do
-            length = length + len(part)
-        end subroutine add
-
-        subroutine add_number(number)
-            integer(c_int), intent(in) :: number
-            integer(c_int) :: divisor
-            divisor = 1
-            do while (number / divisor >= 10)
-                divisor = 10 * divisor
-            end do
-            do while (divisor > 0)
-                call add(achar(ichar('0') + mod(number / divisor, 10_c_int)))
-                divisor = divisor / 10
-            end do
-        end subroutine add_number
 #endif
 #ifdef FORTSTD_MACOS
-        n = min(256, max(0, c_children(pid, children, 1024_c_int)))
+        last = min(c_table_size(), 65535)
 #endif
-    end subroutine children_of
+        do fd = 1, last
+            if (.not. any(held == fd)) rc = c_close(fd)
+        end do
+    end subroutine close_others
 #endif
 #endif
 #endif

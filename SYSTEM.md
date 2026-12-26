@@ -82,6 +82,9 @@ call queue_wait(queue, event, status, limit)           ! event%kind, event%tag, 
 
 A program and its descendants end with `program_close` and with the caller, also if the caller crashes or is killed. Descendants also end with the program itself.
 With `leave_descendants` the program outlives its caller and its descendants outlive it.
+A descendant that moves to a session of its own and loses its parent, as a system service does, stays on Linux and macOS.
+
+`program_hold` keeps a file and its lock for the caller until its programs have ended, also after a crash. The next owner of the lock finds none of them running.
 On FortOS a start with `leave_descendants` fails without the right for it.
 
 Four rules hold on every system:
@@ -150,7 +153,7 @@ test/system/                       one set of tests for all
   ([GCC bug 113797](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=113797)).
 - No C source. Programs start through `posix_spawn` on Linux and macOS, tested from Fortran, and through `CreateProcessW` on Windows. `fork` is used for the guard only, since few functions are safe after it.
 - The guard ends the programs of a caller that is gone, on Linux and macOS. It is a copy of the caller that starts with the first program, waits at a pipe that only the
-  caller holds open, and uses nothing but system calls. Between the start of a program and its entry in the list of the guard are a few microseconds without this protection.
+  caller holds open, and never reads or writes by Fortran, since another thread may have held a lock of the Fortran library. Between the start of a program and its entry in the list of the guard are a few microseconds without this protection.
 - Confinement on Linux is set up by a small starter program that restricts itself and then becomes the requested program.
 - Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, a list of handles on Windows. On Linux fortstd marks its own files, and a file that
   foreign C code opened without the mark is passed on until the starter closes it.
