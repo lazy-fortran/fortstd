@@ -819,7 +819,8 @@ contains
         op%position = overlapped_t()
         op%error = 0
         if (source%kind == SOURCE_FOLDER) then
-            ok = w_read_changes(int(source%handle, HND), c_loc(op%buffer), int(BLOCK, DW), 1_c_int, &
+            ok = w_read_changes(int(source%handle, HND), c_loc(op%buffer), int(BLOCK, DW), &
+                merge(1_c_int, 0_c_int, source%below), &
                 NAME_SIZE_TIME, c_null_ptr, c_loc(op%position), c_null_ptr)
         else if (source%kind == SOURCE_READ) then
             ok = w_read(int(source%handle, HND), c_loc(op%buffer), int(BLOCK, DW), c_null_ptr, c_loc(op%position))

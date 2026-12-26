@@ -486,6 +486,7 @@ contains
             call program_result(runs(event%tag), result, st)
             if (.not. st%ok()) exit
         end do
+        call test_assert(suite, st%ok(), 'results of several', message(st))
         call test_assert_equal_int(suite, MANY * (MANY + 1) / 2, sum(order), 'every end arrives once')
         call test_assert_equal_int(suite, 5, order(MANY), 'the slowest last')
         call test_assert(suite, time_steady() - before < 5 * SECOND, 'at the same time')

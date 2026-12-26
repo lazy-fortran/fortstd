@@ -612,15 +612,27 @@ contains
         !! until then, so that the signal cannot reach a stranger.
         type(program_t), intent(inout) :: run
         logical, intent(out) :: ended
-        integer(c_int) :: info(32), pid, status, rc
+        integer(c_int) :: info(32), pid, status, rc, options
+#ifdef FORTSTD_MACOS
+        type(pollfd_t) :: alert(1)
+#endif
         integer(c_int64_t) :: usage(32)
         integer(int64), parameter :: LOW = 4294967295_int64
         ended = .false.
         e = 0
         pid = int(run%handle, c_int)
         info = 0
+        options = ior(ior(WEXITED, WNOWAIT), WNOHANG)
+#ifdef FORTSTD_MACOS
+        ! The end is told a moment before there is a result, so wait then.
+        if (run%alert /= NO_HANDLE) then
+            alert(1)%fd = int(run%alert, c_int)
+            alert(1)%events = POLLIN
+            if (c_poll(alert, 1_c_long, 0_c_int) > 0) options = ior(WEXITED, WNOWAIT)
+        end if
+#endif
         do
-            rc = c_waitid(P_PID, pid, info, ior(ior(WEXITED, WNOWAIT), WNOHANG))
+            rc = c_waitid(P_PID, pid, info, options)
             if (rc == 0) exit
             e = last_error()
             if (e /= EINTR) return
@@ -786,7 +798,7 @@ contains
 #ifdef FORTSTD_MACOS
             e = make_pipe(fds)
 #endif
-            if (e == 0) e = watch_begin(queue%sources(index), fds)
+            if (e == 0) e = watch_begin(queue, index, fds)
             return
         end if
         if (queue%sources(index)%kind /= SOURCE_PROGRAM .and. &
@@ -796,7 +808,7 @@ contains
     subroutine queue_drop(queue, index)
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index
-        if (queue%sources(index)%kind == SOURCE_FOLDER) call watch_end(queue%sources(index))
+        if (queue%sources(index)%kind == SOURCE_FOLDER) call watch_end(queue, index)
         if (index <= queue%last) queue%last = queue%last - 1
         queue%sources(index:queue%n - 1) = queue%sources(index + 1:queue%n)
         queue%n = queue%n - 1
@@ -808,6 +820,8 @@ contains
         do while (queue%n > 0)
             call queue_drop(queue, queue%n)
         end do
+        if (queue%watcher /= NO_HANDLE) e = host_close(queue%watcher)
+        queue%watcher = NO_HANDLE
         if (queue%handle /= NO_HANDLE) e = host_close(queue%handle)
         if (queue%waker /= NO_HANDLE) e = host_close(queue%waker)
     end subroutine queue_destroy
@@ -869,7 +883,6 @@ contains
         integer(c_size_t) :: n
         integer(c_int) :: fd, e
         integer :: i
-        logical :: gone
         queue%last = k
         event%tag = queue%sources(k)%tag
         fd = int(queue%sources(k)%handle, c_int)
@@ -879,12 +892,15 @@ contains
             call queue_drop(queue, k)
         case (SOURCE_FOLDER)
             n = c_read(fd, buffer, int(BLOCK, c_size_t))
-            gone = .false.
-            e = 0
-            if (n > 0) e = watch_take(queue, k, buffer, int(n), gone)
-            if (n < 0) e = last_error()
+            if (n > 0) then
+                call watch_take(queue, k, buffer, int(n))
+                do i = queue%n, 1, -1
+                    if (queue%sources(i)%gone) call queue_drop(queue, i)
+                end do
+                return
+            end if
+            e = last_error()
             if (n < 0 .and. (e == EAGAIN .or. e == EINTR)) return
-            if (.not. gone .and. e == 0) return
             event%status%system_error = e
             event%kind = EVENT_CLOSED
             call queue_drop(queue, k)
