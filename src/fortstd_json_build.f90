@@ -1,5 +1,6 @@
 module fortstd_json_build
     use, intrinsic :: iso_fortran_env, only: real64, int64
+    use fortstd_number, only: write_number
     use fortstd_string, only: builder_t
     implicit none
     private
@@ -106,13 +107,14 @@ contains
     subroutine json_value_int(jb, val)
         type(json_builder_t), intent(inout) :: jb
         integer, intent(in) :: val
-        character(len=32) :: buf
+        character(len=24) :: buf
+        integer :: n
         if (needs_comma(jb) .and. &
             .not. jb%in_object_stack(jb%depth)) then
             call jb%buf%add(',')
         end if
-        write(buf, '(I0)') val
-        call jb%buf%add(trim(buf))
+        call write_number(val, buf, n)
+        call jb%buf%add(buf(1:n))
         if (jb%depth > 0) jb%needs_comma_stack(jb%depth) = .true.
     end subroutine json_value_int
 
@@ -120,7 +122,8 @@ contains
         use, intrinsic :: ieee_arithmetic, only: ieee_is_nan, ieee_is_finite
         type(json_builder_t), intent(inout) :: jb
         real(real64), intent(in) :: val
-        character(len=64) :: buf
+        character(len=24) :: buf
+        integer :: n
         if (needs_comma(jb) .and. &
             .not. jb%in_object_stack(jb%depth)) then
             call jb%buf%add(',')
@@ -128,8 +131,8 @@ contains
         if (ieee_is_nan(val) .or. .not. ieee_is_finite(val)) then
             call jb%buf%add('null')
         else
-            write(buf, '(G0)') val
-            call jb%buf%add(trim(buf))
+            call write_number(val, buf, n)
+            call jb%buf%add(buf(1:n))
         end if
         if (jb%depth > 0) jb%needs_comma_stack(jb%depth) = .true.
     end subroutine json_value_real

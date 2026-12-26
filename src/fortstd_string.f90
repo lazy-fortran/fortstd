@@ -2,7 +2,8 @@ module fortstd_string
     !! Strings of any length, lists of them, and a builder whose buffer grows
     !! geometrically, so building a string from pieces costs time linear in its
     !! length.
-    use iso_fortran_env, only: int64
+    use iso_fortran_env, only: int32, int64, real32, real64
+    use fortstd_number, only: write_fixed, write_number
     implicit none
     private
 
@@ -32,6 +33,11 @@ module fortstd_string
 
     public :: str, to_lower, to_upper, starts_with, ends_with, replace_all, contains_str, find_str, &
         strip, repeat_str, split, join
+
+    interface str
+        !! A number as text: an integer, or the fewest digits that give the real back.
+        module procedure str_int32, str_int64, str_real32, str_real64
+    end interface str
 
 contains
 
@@ -124,7 +130,10 @@ contains
     subroutine builder_add_int(self, i)
         class(builder_t), intent(inout) :: self
         integer(int64), intent(in) :: i
-        call self%add(str(i))
+        character(len=24) :: buf
+        integer :: n
+        call write_number(i, buf, n)
+        call self%add(buf(1:n))
     end subroutine builder_add_int
 
     subroutine builder_add_real(self, x, digits)
@@ -132,26 +141,16 @@ contains
         class(builder_t), intent(inout) :: self
         double precision, intent(in) :: x
         integer, intent(in) :: digits
-        character(len=48) :: buf
-        character(len=16) :: fmt
+        character(len=400) :: buf
         integer :: k
-        write (fmt, '(a, i0, a)') '(f0.', digits, ')'
-        write (buf, fmt) x
-        buf = adjustl(buf)
-        k = len_trim(buf)
+        call write_fixed(x, min(digits, 80), buf, k)
         if (index(buf(1:k), '.') > 0) then
             do while (buf(k:k) == '0')
                 k = k - 1
             end do
             if (buf(k:k) == '.') k = k - 1
         end if
-        if (buf(1:1) == '.') then
-            call self%add('0' // buf(1:k))
-        else if (buf(1:2) == '-.') then
-            call self%add('-0' // buf(2:k))
-        else
-            call self%add(buf(1:k))
-        end if
+        call self%add(buf(1:k))
     end subroutine builder_add_real
 
     function builder_str(self) result(s)
@@ -169,14 +168,41 @@ contains
         self%n = 0
     end subroutine builder_clear
 
-    function str(i) result(s)
-        !! Decimal digits of an integer.
-        integer(int64), intent(in) :: i
+    pure function str_int32(x) result(s)
+        integer(int32), intent(in) :: x
         character(len=:), allocatable :: s
         character(len=24) :: buf
-        write (buf, '(i0)') i
-        s = trim(buf)
-    end function str
+        integer :: n
+        call write_number(x, buf, n)
+        s = buf(1:n)
+    end function str_int32
+
+    pure function str_int64(x) result(s)
+        integer(int64), intent(in) :: x
+        character(len=:), allocatable :: s
+        character(len=24) :: buf
+        integer :: n
+        call write_number(x, buf, n)
+        s = buf(1:n)
+    end function str_int64
+
+    pure function str_real32(x) result(s)
+        real(real32), intent(in) :: x
+        character(len=:), allocatable :: s
+        character(len=24) :: buf
+        integer :: n
+        call write_number(x, buf, n)
+        s = buf(1:n)
+    end function str_real32
+
+    pure function str_real64(x) result(s)
+        real(real64), intent(in) :: x
+        character(len=:), allocatable :: s
+        character(len=24) :: buf
+        integer :: n
+        call write_number(x, buf, n)
+        s = buf(1:n)
+    end function str_real64
 
     pure function to_lower(s) result(t)
         !! ASCII letters in lower case, other bytes unchanged.

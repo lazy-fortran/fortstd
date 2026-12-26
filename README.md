@@ -9,6 +9,7 @@ gfortran and LFortran, so the same code runs natively and in WebAssembly.
 | Area | Contents |
 |---|---|
 | Strings | `string_t`, `string_list_t`, `builder_t` that grows geometrically, UTF-8 iteration, validation and case folding on byte strings |
+| Numbers | `fortstd_number`: the fewest digits that read back as the same real, given decimals, integers, and reading, all correctly rounded and without the input and output of the run-time library |
 | Bytes | Growable `int8` buffers, readers and writers with explicit endianness for unsigned fields |
 | Containers | Vectors, hash maps from bytes or `int64` to `int64` index, sort by key returning a permutation |
 | Errors | `status_t` with a code and a message, mapped one to one to C status codes and JSON errors |
@@ -38,6 +39,6 @@ Packages use it through fpm or CMake (`fortstd::fortstd`, with `find_package` or
 
 Regenerate `src/gen` after a template change with
 `fortplate expand src/gen template/*.f90t`. `test_fortstd` fails while
-`src/gen` is out of date.
+`src/gen` is out of date. `tools/powers_of_ten.py` writes the table of `fortstd_number`.
 
 fortstd is MIT licensed ([LICENSE](LICENSE)).

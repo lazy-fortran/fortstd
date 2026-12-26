@@ -1,6 +1,7 @@
 module fortstd_json_parse
     use, intrinsic :: iso_fortran_env, only: int64, real64
-    use fortstd_string, only: string_t
+    use fortstd_number, only: read_number
+    use fortstd_string, only: str, string_t
     implicit none
     private
 
@@ -233,7 +234,7 @@ contains
     subroutine strict_value(p, event)
         type(json_parser_t), intent(inout) :: p
         type(json_event_t), intent(out) :: event
-        integer :: start, ios, error_offset
+        integer :: start, error_offset
         character(len=1) :: ch
         logical :: valid
 
@@ -296,8 +297,7 @@ contains
             end if
             call strict_mark_value(p)
             if (event%event_type == JSON_INTEGER) then
-                read(event%raw_val, *, iostat=ios) event%int64_val
-                event%int64_valid = ios == 0
+                call read_number(event%raw_val, event%int64_val, event%int64_valid)
                 if (event%int64_valid) then
                     if (event%int64_val >= &
                         -int(huge(event%int_val), int64) - 1_int64 .and. &
@@ -312,8 +312,7 @@ contains
                     return
                 end if
             else
-                read(event%raw_val, *, iostat=ios) event%real_val
-                event%real64_valid = ios == 0
+                call read_number(event%raw_val, event%real_val, event%real64_valid)
                 if (.not. event%real64_valid) then
                     event%real_val = 0.0_real64
                     if (.not. p%strict_int64) then
@@ -772,7 +771,6 @@ contains
         type(string_t), intent(in) :: segments(:)
         integer, intent(in) :: n_segs
         integer :: i
-        character(len=32) :: buf
 
         path_matches = .false.
         if (depth /= n_segs) return
@@ -782,8 +780,7 @@ contains
 
         do i = 1, depth
             if (is_arr(i)) then
-                write(buf, '(I0)') arr_idx(i)
-                if (segments(i)%s /= trim(buf)) return
+                if (segments(i)%s /= str(arr_idx(i))) return
             else
                 if (.not. allocated(key_stack(i)%s)) return
                 if (len(key_stack(i)%s) /= len(segments(i)%s)) return

@@ -17,6 +17,7 @@ they next change, without aliases or shims.
 - [x] Byte buffers with little- and big-endian readers and writers for 8, 16,
       32 and 64 bit unsigned fields held in wider signed integers.
 - [x] `status_t`.
+- [x] Numbers as text and back, faster than the run-time library.
 
 Acceptance: the time to build a string from pieces grows linearly with its
 length, and UTF-8 decoding accepts exactly the well-formed sequences of

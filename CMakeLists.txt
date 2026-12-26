@@ -39,7 +39,7 @@ endif()
 
 if(FORTSTD_BUILD_TESTS)
     enable_testing()
-    foreach(name IN ITEMS string hash cli json_parse)
+    foreach(name IN ITEMS string number hash cli json_parse)
         add_executable(fortstd_test_${name} test/test_${name}.f90)
         target_link_libraries(fortstd_test_${name} PRIVATE fortstd)
         add_test(NAME fortstd_${name} COMMAND fortstd_test_${name})
