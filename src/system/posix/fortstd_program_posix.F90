@@ -10,7 +10,8 @@ module fortstd_program_posix
     use fortstd_status, only: status_t
     use fortstd_string, only: string_list_t
     use fortstd_system_types, only: NO_HANDLE
-    use fortstd_host_posix, only: host_close
+    use fortstd_host_posix, only: host_close, last_error
+    use fortstd_watch_posix, only: watch_begin, watch_take, watch_end
     use fortstd_system, only: file_read_all, folder_list
     implicit none
     private
@@ -219,11 +220,6 @@ module fortstd_program_posix
         end function c_strlen
 
 #ifdef FORTSTD_LINUX
-        function c_errno() bind(C, name='__errno_location') result(p)
-            import :: c_ptr
-            type(c_ptr) :: p
-        end function c_errno
-
         function c_pipe(fds, flags) bind(C, name='pipe2') result(rc)
             import :: c_int
             integer(c_int), intent(out) :: fds(2)
@@ -286,11 +282,6 @@ module fortstd_program_posix
 #endif
 
 #ifdef FORTSTD_MACOS
-        function c_errno() bind(C, name='__error') result(p)
-            import :: c_ptr
-            type(c_ptr) :: p
-        end function c_errno
-
         function c_pipe_plain(fds) bind(C, name='pipe') result(rc)
             import :: c_int
             integer(c_int), intent(out) :: fds(2)
@@ -344,12 +335,6 @@ module fortstd_program_posix
     end interface
 
 contains
-
-    integer(c_int) function last_error()
-        integer(c_int), pointer :: e
-        call c_f_pointer(c_errno(), e)
-        last_error = e
-    end function last_error
 
 #ifdef FORTSTD_MACOS
     integer(c_int) function c_control(fd, command, value) result(rc)
@@ -794,7 +779,16 @@ contains
         !! The source is in the list already, and `queue_take` looks there.
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index
+        integer(c_int) :: fds(2)
         e = 0
+        if (queue%sources(index)%kind == SOURCE_FOLDER) then
+            fds = -1
+#ifdef FORTSTD_MACOS
+            e = make_pipe(fds)
+#endif
+            if (e == 0) e = watch_begin(queue%sources(index), fds)
+            return
+        end if
         if (queue%sources(index)%kind /= SOURCE_PROGRAM .and. &
             queue%sources(index)%handle == NO_HANDLE) e = EINVAL
     end function queue_add
@@ -802,6 +796,7 @@ contains
     subroutine queue_drop(queue, index)
         type(queue_t), intent(inout) :: queue
         integer, intent(in) :: index
+        if (queue%sources(index)%kind == SOURCE_FOLDER) call watch_end(queue%sources(index))
         if (index <= queue%last) queue%last = queue%last - 1
         queue%sources(index:queue%n - 1) = queue%sources(index + 1:queue%n)
         queue%n = queue%n - 1
@@ -810,6 +805,9 @@ contains
     subroutine queue_destroy(queue)
         type(queue_t), intent(inout) :: queue
         integer(c_int) :: e
+        do while (queue%n > 0)
+            call queue_drop(queue, queue%n)
+        end do
         if (queue%handle /= NO_HANDLE) e = host_close(queue%handle)
         if (queue%waker /= NO_HANDLE) e = host_close(queue%waker)
     end subroutine queue_destroy
@@ -859,7 +857,7 @@ contains
             k = modulo(queue%last + step - 1, queue%n) + 1
             if (fds(k)%revents == 0 .and. queue%sources(k)%handle /= NO_HANDLE) cycle
             call advance(queue, k, buffer, event)
-            if (event%kind /= EVENT_NONE) return
+            if (event%kind /= EVENT_NONE .or. queue%n_ready > 0) return
         end do
     end function queue_take
 
@@ -871,12 +869,24 @@ contains
         integer(c_size_t) :: n
         integer(c_int) :: fd, e
         integer :: i
+        logical :: gone
         queue%last = k
         event%tag = queue%sources(k)%tag
         fd = int(queue%sources(k)%handle, c_int)
         select case (queue%sources(k)%kind)
         case (SOURCE_PROGRAM)
             event%kind = EVENT_ENDED
+            call queue_drop(queue, k)
+        case (SOURCE_FOLDER)
+            n = c_read(fd, buffer, int(BLOCK, c_size_t))
+            gone = .false.
+            e = 0
+            if (n > 0) e = watch_take(queue, k, buffer, int(n), gone)
+            if (n < 0) e = last_error()
+            if (n < 0 .and. (e == EAGAIN .or. e == EINTR)) return
+            if (.not. gone .and. e == 0) return
+            event%status%system_error = e
+            event%kind = EVENT_CLOSED
             call queue_drop(queue, k)
         case (SOURCE_READ)
             n = c_read(fd, buffer, int(BLOCK, c_size_t))

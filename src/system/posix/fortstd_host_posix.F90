@@ -17,7 +17,7 @@ module fortstd_host_posix
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
         host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
-        host_is_program
+        host_is_program, last_error
 
 #ifdef FORTSTD_WEB
     ! The addresses have 32 bits, whatever processor the compiler runs on.
