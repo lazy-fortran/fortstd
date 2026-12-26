@@ -13,7 +13,8 @@ module fortstd_program_windows
     implicit none
     private
 
-    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_environment, jobs_arguments
+    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, &
+        jobs_environment, jobs_arguments
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
@@ -26,7 +27,7 @@ module fortstd_program_windows
         NO_WINDOW = int(z'8000000', DW), USE_HANDLES = 256
     integer(c_size_t), parameter :: HANDLE_LIST = int(z'20002', c_size_t)
     integer(DW), parameter :: KILL_ON_CLOSE = int(z'2000', DW)
-    integer(c_int), parameter :: JOB_ACCOUNTING = 1, JOB_LIMITS = 9
+    integer(c_int), parameter :: JOB_ACCOUNTING = 1, JOB_TRANSFERS = 8, JOB_LIMITS = 9
     integer(DW), parameter :: ERR_ACCESS_DENIED = 5, ERR_INVALID_PARAMETER = 87, ERR_BROKEN_PIPE = 109, &
         ERR_NO_DATA = 232, ERR_NOT_CONNECTED = 233, ERR_ABORTED = 995, ERR_PENDING = 997
     integer(DW), parameter :: LIST_FOLDER = 1, FOLDER_ITSELF = int(z'2000000', DW), &
@@ -234,6 +235,13 @@ module fortstd_program_windows
             import :: DW
             integer(DW), value :: ms
         end subroutine w_sleep
+
+        function w_times(process, created, ended, system, user) bind(C, name='GetProcessTimes') result(ok)
+            import :: HND, c_int64_t, c_int
+            integer(HND), value :: process
+            integer(c_int64_t), intent(out) :: created, ended, system, user
+            integer(c_int) :: ok
+        end function w_times
 
         function w_counter(count) bind(C, name='QueryPerformanceCounter') result(ok)
             import :: c_int, c_int64_t
@@ -710,7 +718,7 @@ contains
         run%result%cpu_time = (accounting(1) + accounting(2)) * 100
         limits = 0
         ok = w_query_job(int(run%group, HND), JOB_LIMITS, limits, 144_DW, c_null_ptr)
-        run%result%peak_memory = limits(17)
+        run%result%peak_memory = max(limits(17), run%usage%peak_memory)
     end function jobs_collect
 
     pure integer function active(word)
@@ -724,6 +732,20 @@ contains
         logical, intent(in) :: politely
         e = outcome(w_end_job(int(run%group, HND), STOPPED_CODE))
     end function jobs_stop
+
+    integer(c_int) function jobs_measure(run) result(e)
+        type(program_t), intent(inout) :: run
+        integer(c_int64_t) :: created, ended, system, user, transfers(12), limits(18)
+        e = outcome(w_times(int(run%handle, HND), created, ended, system, user))
+        if (e /= 0) return
+        run%usage%user_time = user * 100
+        transfers = 0
+        e = outcome(w_query_job(int(run%group, HND), JOB_TRANSFERS, transfers, 96_DW, c_null_ptr))
+        run%usage%written = transfers(11)
+        limits = 0
+        if (e == 0) e = outcome(w_query_job(int(run%group, HND), JOB_LIMITS, limits, 144_DW, c_null_ptr))
+        run%usage%peak_memory = limits(18)
+    end function jobs_measure
 
     subroutine jobs_release(run)
         type(program_t), intent(inout) :: run

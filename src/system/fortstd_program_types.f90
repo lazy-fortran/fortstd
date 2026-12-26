@@ -49,6 +49,16 @@ module fortstd_program_types
         integer(int64) :: peak_memory = 0       ! bytes, of the largest process or of all, as the system counts
     end type program_result_t
 
+    type, public :: program_usage_t
+        !! What a running program has used so far. 0 where the system does not say.
+        integer(int64) :: user_time = 0         ! nanoseconds, of the program without descendants
+                                                ! and without what the system did for it
+        integer(int64) :: peak_memory = 0       ! bytes, highest use of each running process, added up
+        integer(int64) :: written = 0           ! bytes, by all running processes
+        integer :: blocked = 0                  ! number of a process that waits for a disk or a
+                                                ! network drive and cannot be stopped before
+    end type program_usage_t
+
     type, public :: program_t
         !! A started program with the caller's ends of its pipes.
         integer(int64) :: handle = NO_HANDLE
@@ -57,6 +67,7 @@ module fortstd_program_types
         type(pipe_t) :: input, output, error
         logical :: ended = .false., stopping = .false., leave_descendants = .false.
         type(program_result_t) :: result
+        type(program_usage_t) :: usage
     end type program_t
 
     type, public :: event_t
