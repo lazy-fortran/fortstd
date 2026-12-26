@@ -26,7 +26,7 @@ Two neighbours have interfaces of their own: display and input in [FortUI](https
 1. **Standard Fortran first.** A program that only reads and writes files by `open`, `read` and `write` does not need the interface. The names are absolute or come
    from the caller.
 2. **No other way to the system.** Outside `src/system/` no repository declares a C function of the operating system or contains C source for it. The
-   automatic check in each repository reports violations. Exceptions are FortUI, fortgfx and the runtime library of ffc.
+   automatic check in each repository reports violations. Exceptions are FortUI, fortgfx and [fortrt](https://github.com/lazy-fortran/fortrt).
 3. **Everything is passed on explicitly.** Our programs do not use a current directory. A started program receives its working folder, open files and environment
    from the record of the job and nothing else. Files are named relative to an open folder.
    FortOS needs this, and it also removes errors on Linux.
@@ -189,7 +189,7 @@ test/system/                       one set of tests for all
 - `get_command_argument` of gfortran gives the code page of the system on Windows. `program_arguments` gives UTF-8.
 - The error number is read directly after each call, through `__errno_location` on Linux and `__error` on macOS.
 - Windows uses named pipes, because others cannot be waited for in the completion port.
-- With ffc on Linux and without a C library, the runtime library of ffc supplies the C functions listed here under the same names.
+- With ffc on Linux and without a C library, fortrt supplies the C functions listed here under the same names.
 - The present C in fx and fo contains many solved special cases for all three systems. Each moved operation takes its test along or gets one first.
 - `fortstd_sha256.c` uses special instructions of the processor and stays until ffc offers them. The portable Fortran path is then the reference.
 - A version number of the interface changes only when an operation changes its meaning.

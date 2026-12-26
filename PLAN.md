@@ -91,3 +91,14 @@ this user changes. Among them: a started program with
 descendants is stopped completely where the ability is reported, a file outside the access list cannot be read, an interrupted
 write leaves the old or the new file. fx and fo then pass their own tests on Linux, macOS and Windows, and the time of an
 empty `fo test` does not grow.
+
+## D5: runtime library below fortstd
+
+[fortrt](https://github.com/lazy-fortran/fortrt) contains what the language itself needs, for all compilers. fortstd
+uses it and keeps everything beyond the language. A function exists in one of the two only.
+
+- [ ] `fortstd_number` and its tables move to fortrt. fortstd passes the module on under its
+      name, so no program changes.
+
+Acceptance: fortstd contains no conversion of numbers, and its tests and users pass
+unchanged.
