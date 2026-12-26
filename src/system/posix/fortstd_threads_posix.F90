@@ -11,17 +11,19 @@ module fortstd_threads_posix
     private
 
     public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
+    public :: host_lock_take, host_lock_give, LOCK_START
 
     ! Both systems give fewer than 128 bytes to these records.
     integer, parameter :: RECORD = 16
     integer(c_size_t), parameter :: STACK = 8388608      ! macOS gives a new thread 512 KiB only
 #ifdef FORTSTD_MACOS
-    integer(c_int64_t), target, save :: claim(RECORD) = [850045863_c_int64_t, spread(0_c_int64_t, 1, RECORD - 1)]
+    integer(c_int64_t), parameter :: LOCK_START(RECORD) = [850045863_c_int64_t, spread(0_c_int64_t, 1, RECORD - 1)]
     integer(c_intptr_t), parameter :: EVERY_LIBRARY = -2
 #else
-    integer(c_int64_t), target, save :: claim(RECORD) = 0
+    integer(c_int64_t), parameter :: LOCK_START(RECORD) = 0
     integer(c_intptr_t), parameter :: EVERY_LIBRARY = 0
 #endif
+    integer(c_int64_t), target, save :: claim(RECORD) = LOCK_START
 
     abstract interface
         function question() bind(C) result(answer)
@@ -66,6 +68,12 @@ module fortstd_threads_posix
             integer(c_int) :: e
         end function c_join
 
+        function c_lock(mutex) bind(C, name='pthread_mutex_lock') result(e)
+            import :: c_int, c_ptr
+            type(c_ptr), value :: mutex
+            integer(c_int) :: e
+        end function c_lock
+
         function c_trylock(mutex) bind(C, name='pthread_mutex_trylock') result(e)
             import :: c_int, c_ptr
             type(c_ptr), value :: mutex
@@ -109,6 +117,18 @@ contains
         integer(c_int) :: ignored
         ignored = c_join(int(thread, c_intptr_t), c_null_ptr)
     end subroutine host_thread_join
+
+    subroutine host_lock_take(lock)
+        integer(c_int64_t), intent(inout), target :: lock(RECORD)
+        integer(c_int) :: ignored
+        ignored = c_lock(c_loc(lock))
+    end subroutine host_lock_take
+
+    subroutine host_lock_give(lock)
+        integer(c_int64_t), intent(inout), target :: lock(RECORD)
+        integer(c_int) :: ignored
+        ignored = c_unlock(c_loc(lock))
+    end subroutine host_lock_give
 
     logical function host_claim()
         !! Whether nobody holds the claim. It then belongs to the caller.

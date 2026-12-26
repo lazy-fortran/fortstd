@@ -1,8 +1,11 @@
 module fortstd_parallel
-    !! A loop whose items several threads work on at the same time.
+    !! A loop whose items several threads work on at the same time, and work in
+    !! the background.
     !!
     !! `threads = parallel_threads(n, least)`
     !! `call parallel_do(step, n, threads, context)`
+    !!
+    !! `call background_start(background, work, context)`
     use iso_c_binding, only: c_int, c_ptr, c_null_ptr, c_loc, c_funloc, c_f_pointer
     use iso_fortran_env, only: int64
     use fortstd_system, only: system_can, system_cores, CAN_USE_THREADS
@@ -14,6 +17,15 @@ module fortstd_parallel
     private
 
     public :: parallel_do, parallel_threads, parallel_step
+    public :: background_start, background_done, background_wait, background_work
+    public :: lock_take, lock_give
+
+    type, public :: lock_t
+        !! What several threads change is touched only between `lock_take` and
+        !! `lock_give`. A lock in use is never copied or moved.
+        private
+        integer(int64) :: words(16) = LOCK_START
+    end type lock_t
 
     abstract interface
         subroutine parallel_step(item, thread, context)
@@ -24,7 +36,25 @@ module fortstd_parallel
             integer, intent(in) :: thread
             type(c_ptr), intent(in) :: context
         end subroutine parallel_step
+
+        subroutine background_work(context)
+            import :: c_ptr
+            type(c_ptr), intent(in) :: context
+        end subroutine background_work
     end interface
+
+    type :: task_t
+        procedure(background_work), pointer, nopass :: work => null()
+        type(c_ptr) :: context = c_null_ptr
+        integer(int64) :: thread = NO_HANDLE
+        type(lock_t) :: lock
+        logical :: done = .false.
+    end type task_t
+
+    type, public :: background_t
+        private
+        type(task_t), pointer :: task => null()
+    end type background_t
 
     type :: member_t
         procedure(parallel_step), pointer, nopass :: step => null()
@@ -119,5 +149,68 @@ contains
             call member%step(item, member%thread, member%context)
         end do
     end subroutine run
+
+    ! work in the background
+
+    subroutine background_start(background, work, context)
+        !! Calls the module procedure `work` in a thread of its own and does not
+        !! wait for it. Where the system gives no thread, it returns after the
+        !! work. A background that is still in use is waited for first.
+        type(background_t), intent(inout) :: background
+        procedure(background_work) :: work
+        type(c_ptr), intent(in) :: context
+        call background_wait(background)
+        allocate (background%task)
+        associate (task => background%task)
+            task%work => work
+            task%context = context
+            if (host_thread_start(c_funloc(run_task), c_loc(background%task), task%thread) == 0) return
+            task%thread = NO_HANDLE
+            call work(context)
+            task%done = .true.
+        end associate
+    end subroutine background_start
+
+    logical function background_done(background)
+        !! Whether the work has returned or none was started. What it wrote can
+        !! be read then.
+        type(background_t), intent(in) :: background
+        background_done = .true.
+        if (.not. associated(background%task)) return
+        call lock_take(background%task%lock)
+        background_done = background%task%done
+        call lock_give(background%task%lock)
+    end function background_done
+
+    subroutine background_wait(background)
+        !! Returns when the work has returned. Every background needs this once.
+        type(background_t), intent(inout) :: background
+        if (.not. associated(background%task)) return
+        if (background%task%thread /= NO_HANDLE) call host_thread_join(background%task%thread)
+        deallocate (background%task)
+    end subroutine background_wait
+
+    recursive function run_task(argument) bind(C) result(nothing)
+        type(c_ptr), value :: argument
+        type(c_ptr) :: nothing
+        type(task_t), pointer :: task
+        call c_f_pointer(argument, task)
+        call task%work(task%context)
+        call lock_take(task%lock)
+        task%done = .true.
+        call lock_give(task%lock)
+        nothing = c_null_ptr
+    end function run_task
+
+    subroutine lock_take(lock)
+        !! Waits until no other thread has it. A thread takes it only once.
+        type(lock_t), intent(inout) :: lock
+        call host_lock_take(lock%words)
+    end subroutine lock_take
+
+    subroutine lock_give(lock)
+        type(lock_t), intent(inout) :: lock
+        call host_lock_give(lock%words)
+    end subroutine lock_give
 
 end module fortstd_parallel
