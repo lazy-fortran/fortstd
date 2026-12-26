@@ -11,13 +11,15 @@ module fortstd_program_posix
     use fortstd_system_types, only: NO_HANDLE
     use fortstd_host_posix, only: host_close, last_error
     use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end
-    use fortstd_guard_posix, only: guard_add, guard_remove
-    use fortstd_usage_posix, only: append, children_of, usage_add, own_peak
+    use fortstd_guard_posix, only: guard_add, guard_remove, jobs_hold => guard_hold, jobs_let_go => guard_let_go
+    use fortstd_family_posix, only: family_kill, session_end, BRIEF
+    use fortstd_system, only: time_steady
+    use fortstd_usage_posix, only: usage_add, own_peak
     use fortstd_watch_posix, only: watch_begin, watch_take, watch_end
     implicit none
     private
 
-    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, &
+    public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
         jobs_environment
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
 
@@ -439,6 +441,7 @@ contains
             call list_of_pointers(job%environment, buffer=environment_text, pointers=environment)
             passed = c_loc(environment(1))
         end if
+        run%started = time_steady()
         if (e == 0) e = c_spawn(pid, job%program // c_null_char, actions, attributes, arguments, passed)
         rc = c_actions_destroy(actions)
         rc = c_attributes_destroy(attributes)
@@ -543,6 +546,7 @@ contains
         type(program_t), intent(inout) :: run
         logical, intent(out) :: ended
         integer(c_int) :: info(32), pid, status, rc, options
+        logical :: alone
 #ifdef FORTSTD_MACOS
         type(pollfd_t) :: alert(1)
 #endif
@@ -574,8 +578,10 @@ contains
 #ifdef FORTSTD_MACOS
         if (info(4) == 0) return        ! process number
 #endif
-        if (run%group /= NO_HANDLE .and. .not. run%leave_descendants) rc = c_kill(-pid, SIGKILL)
-        if (.not. run%leave_descendants) call guard_remove(pid)
+        if (.not. run%leave_descendants) then
+            if (run%group /= NO_HANDLE) call session_end(pid, time_steady() - run%started < BRIEF, alone)
+            call guard_remove(pid)
+        end if
         usage = 0
         do
             rc = c_wait4(pid, status, 0_c_int, usage)
@@ -600,65 +606,20 @@ contains
             run%usage%peak_memory = max(run%result%peak_memory, run%usage%peak_memory)
         end if
         if (run%usage%peak_memory > 0) run%result%peak_memory = run%usage%peak_memory
-        if (run%group /= NO_HANDLE .and. .not. run%leave_descendants) call await_group(pid)
     end function jobs_collect
 
-    subroutine await_group(group)
-        !! Files and ports of stopped descendants are free only after their end.
-        integer(c_int), intent(in) :: group
-        type(pollfd_t) :: nothing(1)
-        integer(c_int) :: rc
-        integer(c_int64_t) :: usage(32)
-        integer(c_int) :: status
-        integer :: k
-        do k = 1, 1000
-            ! Linux gives orphans to a caller that asked for them.
-            do while (c_wait4(-group, status, WNOHANG, usage) > 0)
-            end do
-            if (c_kill(-group, 0_c_int) /= 0) exit
-            rc = c_poll(nothing, 0_c_long, 1_c_int)
-        end do
-    end subroutine await_group
-
     integer(c_int) function jobs_stop(run, politely) result(e)
-        !! A program that was started through this interface has a session of its
-        !! own, so the jobs of `run` are found as its children. They are
-        !! collected while nobody can end or start another.
         type(program_t), intent(inout) :: run
         logical, intent(in) :: politely
-        integer(c_int), allocatable :: family(:)
-        integer(c_int) :: pid, rc
-        integer :: k
+        integer(c_int) :: pid
         pid = int(run%handle, c_int)
         e = 0
-        if (.not. politely .and. .not. run%leave_descendants) then
-            allocate (family(0))
-            rc = c_kill(pid, SIGSTOP)
-            call add_children(pid, family)
-            do k = 1, size(family)
-                rc = c_kill(-family(k), SIGKILL)
-                rc = c_kill(family(k), SIGKILL)
-            end do
-        end if
+        if (.not. politely .and. .not. run%leave_descendants) call family_kill(pid)
         if (run%group /= NO_HANDLE) pid = -pid
         if (c_kill(pid, merge(SIGTERM, SIGKILL, politely)) /= 0) e = last_error()
         ! macOS refuses a group that has only ended members
         if (e == ESRCH .or. e == EPERM) e = 0
     end function jobs_stop
-
-    recursive subroutine add_children(pid, family)
-        integer(c_int), intent(in) :: pid
-        integer(c_int), allocatable, intent(inout) :: family(:)
-        integer(c_int), allocatable :: children(:)
-        integer(c_int) :: rc
-        integer :: k
-        call children_of(pid, children)
-        do k = 1, size(children)
-            rc = c_kill(children(k), SIGSTOP)
-            call append(family, children(k))
-            call add_children(children(k), family)
-        end do
-    end subroutine add_children
 
     integer(c_int) function jobs_measure(run) result(e)
         type(program_t), intent(inout) :: run

@@ -24,7 +24,7 @@ module fortstd_program
     public :: stream_t, job_t, pipe_t, program_t, program_result_t, program_usage_t, event_t, queue_t
 
     public :: program_start, program_result, program_stop, program_close, program_run, program_usage, &
-        pipe_close
+        program_hold, program_let_go, pipe_close
     public :: queue_open, queue_close, queue_read, queue_write, queue_program, queue_folder, &
         queue_remove, queue_wait, queue_wake
     public :: environment_copy, environment_set, program_arguments
@@ -169,6 +169,24 @@ contains
         end if
         usage = run%usage
     end subroutine program_usage
+
+    subroutine program_hold(file, status)
+        !! Keeps the file open, and so its lock, until the programs of this
+        !! caller have ended, if the caller ends before them. Whoever gets the
+        !! lock then finds none of them. The lock lasts until `file_unlock` or
+        !! `program_let_go`, not only until the file is closed.
+        type(file_t), intent(in) :: file
+        type(status_t), intent(out) :: status
+        if (.not. possible('hold', status)) return
+        call report(status, jobs_hold(file%handle), 'hold')
+    end subroutine program_hold
+
+    subroutine program_let_go(file, status)
+        !! To be called before the file is closed.
+        type(file_t), intent(in) :: file
+        type(status_t), intent(out) :: status
+        call report(status, jobs_let_go(file%handle), 'let go')
+    end subroutine program_let_go
 
     subroutine program_close(run, status)
         !! Closes the pipes and stops the program, if it is still running.

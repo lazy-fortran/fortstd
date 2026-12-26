@@ -15,6 +15,14 @@ program test_program
         subroutine c_abort() bind(C, name='abort')
         end subroutine c_abort
 
+#ifdef FORTSTD_POSIX
+        function c_setpgid(pid, group) bind(C, name='setpgid') result(rc)
+            import :: c_int
+            integer(c_int), value :: pid, group
+            integer(c_int) :: rc
+        end function c_setpgid
+#endif
+
 #ifdef FORTSTD_LINUX
         function c_prctl(option, value, a, b, c) bind(C, name='prctl') result(rc)
             import :: c_int, c_long
@@ -77,6 +85,7 @@ contains
             call test_limit()
             call test_descendants()
             call test_ended_caller()
+            call test_hold()
             call test_usage()
             call test_dialogue()
             call test_several()
@@ -96,6 +105,7 @@ contains
         character(len=1000) :: line
         type(program_t) :: child
         type(job_t) :: job
+        type(file_t) :: lock
         integer :: k, n, ios
         real(kind(1d0)) :: x
         real, allocatable :: filled(:)
@@ -155,6 +165,15 @@ contains
                 if (filled(1) > 0.3) exit
             end do
             write (*, *) x
+        case ('leader')
+            ! as a shell with job control does
+            job = self_as('grouped', arguments%items(3)%s)
+            job%terminal = .true.
+            job%leave_descendants = .true.
+            call program_start(child, job, st)
+            do while (.not. file_exists(arguments%items(3)%s))
+                call time_sleep(SECOND / 100)
+            end do
         case ('parent')
             ! starts a program that would run for long, then ends or stays
             job%program = self
@@ -188,6 +207,17 @@ contains
             write (*, '(a)') 'ready'
             flush (output_unit)
             call c_abort()
+        case ('crash with lock')
+            ! holds the lock only after the start of its program
+            call program_start(child, self_as('ticker', arguments%items(4)%s), st)
+            call file_open(lock, arguments%items(3)%s, OPEN_READ_WRITE, st, CREATE_IF_MISSING)
+            call file_lock(lock, st)
+            call program_hold(lock, st)
+            if (.not. st%ok()) error stop 'cannot hold'
+            do while (.not. file_exists(arguments%items(4)%s))
+                call time_sleep(SECOND / 100)
+            end do
+            call c_abort()
         case ('hold')
             ! uses time, memory and disk, and then waits for the end of its input
             allocate (filled(int(80 * MIB / 4)))
@@ -206,7 +236,12 @@ contains
             write (*, '(a,l1)') 'ready ', x > 0 .and. st%ok()
             flush (output_unit)
             read (*, '(a)', iostat=ios) line
-        case ('ticker')
+        case ('ticker', 'grouped')
+#ifdef FORTSTD_POSIX
+            if (what == 'grouped') then
+                if (c_setpgid(0_c_int, 0_c_int) /= 0) error stop 'no group'
+            end if
+#endif
             call get_argument(3, text)
             do k = 1, 6000
                 write (line, '(i0)') k
@@ -520,6 +555,12 @@ contains
         call test_assert_equal_str(suite, 'ready' // new_line('a'), plain(output), 'a program with a descendant')
         call test_assert(suite, time_steady() - before < 20 * SECOND, 'its descendant does not hold us')
         call test_assert(suite, file_exists(name) .and. .not. ticks(name), 'the descendant ended with the program')
+        name = base // '/grouped'
+        job = self_as('leader', name)
+        job%output%kind = STREAM_NOTHING
+        call program_run(job, result, st)
+        call test_assert(suite, st%ok() .and. result%exit_code == 0, 'a program with a group of its own', message(st))
+        call test_assert(suite, file_exists(name) .and. .not. ticks(name), 'it ended with the program')
         name = base // '/stays'
         job = self_as('parent', name, 'stays')
         job%output%kind = STREAM_NOTHING
@@ -560,6 +601,50 @@ contains
         call test_assert(suite, file_exists(near) .and. .not. ticks(near), 'its program ended with it')
         call test_assert(suite, file_exists(far) .and. .not. ticks(far), 'and the program of that')
     end subroutine test_ended_caller
+
+    subroutine test_hold()
+        !! A lock that is held lasts longer than the file of the caller.
+        type(file_t) :: mine, again, other
+        type(program_t) :: run
+        type(status_t) :: ending
+        type(program_result_t) :: dead
+        character(len=:), allocatable :: name
+        name = base // '/lock'
+        call file_open(mine, name, OPEN_READ_WRITE, st, CREATE_IF_MISSING)
+        call file_lock(mine, st, wait=.false.)
+        call test_assert(suite, st%ok(), 'a lock', message(st))
+        call program_hold(mine, st)
+        call test_assert(suite, st%ok(), 'hold it', message(st))
+        call file_open(other, name, OPEN_READ_WRITE, st)
+        if (system_name() /= 'windows') then
+            again = mine
+            call file_close(mine, st)
+            call time_sleep(SECOND / 5)
+            call file_lock(other, st, wait=.false.)
+            call test_assert_equal_int(suite, STD_ERR_BUSY, st%code, 'it lasts after closing')
+            ! a program that starts now is known to the one that holds the lock
+            call program_start(run, self_as('ticker', base // '/held'), st)
+            call program_let_go(again, st)
+            call test_assert(suite, st%ok(), 'let it go', message(st))
+            call file_lock(other, st)
+            call test_assert(suite, st%ok(), 'the lock is free', message(st))
+            call program_close(run, ending)
+            call test_assert(suite, .not. ticks(base // '/held'), 'a program of that time')
+        end if
+        call file_close(mine, st)
+        call file_close(other, st)
+        ! from now on the programs of before must still be known
+        name = base // '/crash lock'
+        call program_start(run, self_as('crash with lock', name, base // '/locked'), st)
+        call program_result(run, dead, st, wait=.true.)
+        call test_assert(suite, st%ok() .and. dead%exit_code /= 0, 'a program with a lock crashes', message(st))
+        call file_open(other, name, OPEN_READ_WRITE, st)
+        call file_lock(other, st)
+        call test_assert(suite, st%ok(), 'its lock is free later', message(st))
+        call test_assert(suite, file_exists(base // '/locked') .and. .not. ticks(base // '/locked'), 'and its program gone')
+        call file_close(other, st)
+        call program_close(run, ending)
+    end subroutine test_hold
 
     subroutine test_usage()
         type(job_t) :: job
