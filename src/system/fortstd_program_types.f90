@@ -79,6 +79,7 @@ module fortstd_program_types
         integer(int64) :: folder = NO_HANDLE    ! that is watched
         character(len=:), allocatable :: root   ! and its path
         logical :: below = .true.               ! with everything below it
+        logical :: attributes = .false.         ! with permissions, owner and times
         type(string_list_t) :: without          ! names in it that are left out
         integer :: id = 0                       ! stays while other sources go
         logical :: gone = .false.               ! ended by itself

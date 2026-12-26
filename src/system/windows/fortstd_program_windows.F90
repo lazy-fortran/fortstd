@@ -30,7 +30,7 @@ module fortstd_program_windows
     integer(DW), parameter :: ERR_ACCESS_DENIED = 5, ERR_INVALID_PARAMETER = 87, ERR_BROKEN_PIPE = 109, &
         ERR_NO_DATA = 232, ERR_NOT_CONNECTED = 233, ERR_ABORTED = 995, ERR_PENDING = 997
     integer(DW), parameter :: LIST_FOLDER = 1, FOLDER_ITSELF = int(z'2000000', DW), &
-        NAME_SIZE_TIME = 1 + 2 + 8 + 16, ERR_TOO_MANY_CHANGES = 1022
+        NAME_SIZE_TIME = 1 + 2 + 8 + 16, ATTRIBUTES_SECURITY = 4 + 256, ERR_TOO_MANY_CHANGES = 1022
     integer(DW), parameter :: STOPPED_CODE = 137        ! as of a killed program in a shell
     integer(c_intptr_t), parameter :: KEY_WAKE = 1
     integer, parameter :: BLOCK = 65536
@@ -821,7 +821,7 @@ contains
         if (source%kind == SOURCE_FOLDER) then
             ok = w_read_changes(int(source%handle, HND), c_loc(op%buffer), int(BLOCK, DW), &
                 merge(1_c_int, 0_c_int, source%below), &
-                NAME_SIZE_TIME, c_null_ptr, c_loc(op%position), c_null_ptr)
+                merge(ior(NAME_SIZE_TIME, ATTRIBUTES_SECURITY), NAME_SIZE_TIME, source%attributes), c_null_ptr, c_loc(op%position), c_null_ptr)
         else if (source%kind == SOURCE_READ) then
             ok = w_read(int(source%handle, HND), c_loc(op%buffer), int(BLOCK, DW), c_null_ptr, c_loc(op%position))
         else

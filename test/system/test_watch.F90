@@ -34,6 +34,8 @@ program test_watch
         call test_without()
         call test_many()
         call test_together()
+        call test_silent()
+        call test_attributes()
         call test_flat()
         call test_end()
         call queue_close(queue, st)
@@ -60,15 +62,15 @@ contains
         if (allocated(status%message)) text = status%message
     end function message
 
-    subroutine watch(name, tag, without, below)
+    subroutine watch(name, tag, without, below, attributes)
         character(*), intent(in) :: name
         integer, intent(in) :: tag
         type(string_list_t), intent(in), optional :: without
-        logical, intent(in), optional :: below
+        logical, intent(in), optional :: below, attributes
         type(folder_t) :: folder
         type(status_t) :: other
         call folder_open(folder, name, st, top)
-        call queue_folder(queue, folder, tag, st, without, below)
+        call queue_folder(queue, folder, tag, st, without, below, attributes)
         call test_assert(suite, st%ok(), 'watch ' // name, message(st))
         call folder_close(folder, other)
     end subroutine watch
@@ -199,6 +201,73 @@ contains
         end do
         call test_assert(suite, here .and. there, 'two folders', message(st))
     end subroutine test_together
+
+    subroutine test_silent()
+        !! A change that does not count, in one of several folders, does not
+        !! hold the caller beyond the limit.
+        type(event_t) :: event
+        integer, parameter :: SILENT = 8
+        integer(int64) :: start
+        call folder_create('silent/in', st, top, parents=.true.)
+        call time_sleep(SECOND / 5)
+        call watch('silent', SILENT, below=.false.)
+        call file_write_all('silent/in/x', 'x', st, top)
+        start = time_steady()
+        do while (time_steady() - start < SECOND)
+            call queue_wait(queue, event, st, SECOND / 2)
+            if (event%kind /= EVENT_NONE .and. event%tag == SILENT) exit
+        end do
+        call test_assert(suite, st%ok() .and. event%kind == EVENT_NONE, 'silent change', message(st))
+        call queue_remove(queue, SILENT)
+    end subroutine test_silent
+
+    subroutine test_attributes()
+        !! TREE does not ask for them, ATTRIBUTES does.
+        integer, parameter :: ATTRIBUTES = 9
+        type(event_t) :: event
+        type(file_info_t) :: info
+        call file_write_all('silent/in/file', 'x', st, top)
+        call time_sleep(SECOND / 2)
+        call watch('silent', ATTRIBUTES, attributes=.true.)
+        call file_info('silent/in/file', info, st, top)
+        call file_set_permissions('silent/in/file', int(o'444'), st, top)
+        call test_assert(suite, comes(EVENT_CHANGED, 'in/file', entry=KIND_FILE), 'other permissions')
+        call file_set_permissions('silent/in/file', info%permissions, st, top)
+        call time_sleep(SECOND / 5)
+        call nothing_more()
+        call file_set_modified('silent/in/file', info%modified - 100 * SECOND, st, top)
+        call test_assert(suite, comes(EVENT_CHANGED, 'in/file'), 'other time')
+        if (.not. on_windows()) then
+            call nothing_more()
+            call file_set_modified('silent', info%modified - 100 * SECOND, st, top)
+            call test_assert(suite, comes(EVENT_CHANGED, '', entry=KIND_FOLDER), 'other time of the folder itself')
+        end if
+        call queue_remove(queue, ATTRIBUTES)
+        call watch('silent', ATTRIBUTES)
+        call file_set_permissions('silent/in/file', int(o'600'), st, top)
+        call queue_wait(queue, event, st, SECOND / 2)
+#ifndef FORTSTD_MACOS
+        ! macOS repeats that the file is new.
+        call test_assert(suite, st%ok() .and. event%kind == EVENT_NONE, 'not without being asked')
+#endif
+        call queue_remove(queue, ATTRIBUTES)
+    end subroutine test_attributes
+
+    subroutine nothing_more()
+        type(event_t) :: event
+        do
+            call queue_wait(queue, event, st, SECOND / 5)
+            if (.not. st%ok() .or. event%kind == EVENT_NONE) exit
+        end do
+    end subroutine nothing_more
+
+    logical function on_windows()
+#ifdef FORTSTD_WINDOWS
+        on_windows = .true.
+#else
+        on_windows = .false.
+#endif
+    end function on_windows
 
     subroutine test_flat()
         !! The same folder twice, once without what is below.
