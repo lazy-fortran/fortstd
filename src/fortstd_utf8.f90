@@ -8,8 +8,8 @@ module fortstd_utf8
 
     integer, parameter, public :: REPLACEMENT = 65533
 
-    public :: utf8_next, utf8_encode, utf8_valid, utf8_count, utf8_fold, utf8_find_fold
-    public :: fold_cp
+    public :: utf8_next, utf8_encode, utf8_valid, utf8_count, utf8_lower, utf8_upper, utf8_fold, utf8_find_fold
+    public :: fold_cp, upper_cp
 
 contains
 
@@ -144,24 +144,69 @@ contains
         end if
     end function fold_cp
 
-    function utf8_fold(s) result(t)
-        !! `s` case-folded, byte for byte the same length.
+    pure integer function upper_cp(cp) result(u)
+        !! The capital letter that `fold_cp` turns into this one, otherwise `cp`. The Greek
+        !! sigma at the end of a word becomes the same capital as the other one.
+        integer, intent(in) :: cp
+        u = cp
+        if (cp >= 97 .and. cp <= 122) then
+            u = cp - 32
+        else if (cp >= 224 .and. cp <= 254 .and. cp /= 247) then
+            u = cp - 32
+        else if (cp == 255) then
+            u = 376
+        else if (cp >= 256 .and. cp <= 382) then
+            if (fold_cp(cp - 1) == cp) u = cp - 1
+        else if (cp == 962) then
+            u = 931
+        else if (cp >= 945 .and. cp <= 971) then
+            u = cp - 32
+        else if (cp >= 1072 .and. cp <= 1103) then
+            u = cp - 32
+        else if (cp >= 1104 .and. cp <= 1119) then
+            u = cp - 80
+        end if
+    end function upper_cp
+
+    function utf8_lower(s) result(t)
+        !! Latin, Greek and Cyrillic letters in lower case, byte for byte the same length.
         character(*), intent(in) :: s
         character(len=:), allocatable :: t
-        integer :: k, before, cp, f
-        character(len=:), allocatable :: enc
+        t = mapped(s, fold_cp)
+    end function utf8_lower
+
+    function utf8_upper(s) result(t)
+        !! Latin, Greek and Cyrillic letters as capitals, byte for byte the same length.
+        character(*), intent(in) :: s
+        character(len=:), allocatable :: t
+        t = mapped(s, upper_cp)
+    end function utf8_upper
+
+    function utf8_fold(s) result(t)
+        !! For comparison without regard to case.
+        character(*), intent(in) :: s
+        character(len=:), allocatable :: t
+        t = mapped(s, fold_cp)
+    end function utf8_fold
+
+    function mapped(s, letter) result(t)
+        character(*), intent(in) :: s
+        interface
+            pure integer function letter(cp)
+                integer, intent(in) :: cp
+            end function letter
+        end interface
+        character(len=:), allocatable :: t
+        integer :: k, before, cp, other
         t = s
         k = 1
         do while (k <= len(s))
             before = k
             call utf8_next(s, k, cp)
-            f = fold_cp(cp)
-            if (f /= cp) then
-                enc = utf8_encode(f)
-                t(before:k - 1) = enc
-            end if
+            other = letter(cp)
+            if (other /= cp) t(before:k - 1) = utf8_encode(other)
         end do
-    end function utf8_fold
+    end function mapped
 
     integer function utf8_find_fold(haystack, needle, from) result(at)
         !! Byte position of the first match of `needle` at or after `from`,
