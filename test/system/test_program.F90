@@ -210,7 +210,9 @@ contains
             call c_abort()
         case ('crash with lock')
             ! holds the lock only after the start of its program
-            call program_start(child, self_as('ticker', arguments%items(4)%s), st)
+            job = self_as('ticker', arguments%items(4)%s)
+            if (arguments%n > 4) job = self_as('parent', arguments%items(4)%s, arguments%items(5)%s)
+            call program_start(child, job, st)
             call file_open(lock, arguments%items(3)%s, OPEN_READ_WRITE, st, CREATE_IF_MISSING)
             call file_lock(lock, st)
             call program_hold(lock, st)
@@ -259,6 +261,17 @@ contains
             end if
 #endif
             call get_argument(3, text)
+            if (index(text, 'large') > 0) then
+                ! ends slowly and gives its own lock back only then
+                call file_open(lock, text // '.lock', OPEN_READ_WRITE, st, CREATE_IF_MISSING)
+                call file_lock(lock, st)
+#ifdef FORTSTD_LINUX
+                ! Large pages would be given back too fast.
+                if (c_prctl(41_c_int, 1_c_long, 0_c_long, 0_c_long, 0_c_long) /= 0) error stop 'large pages'
+#endif
+                allocate (filled(int(400 * MIB / 4)))
+                filled = 1.0
+            end if
             do k = 1, 6000
                 write (line, '(i0)') k
                 call file_write_all(text, trim(line), st)
@@ -283,15 +296,16 @@ contains
         if (allocated(status%message)) text = status%message
     end function message
 
-    function self_as(what, a, b) result(job)
+    function self_as(what, a, b, c) result(job)
         character(*), intent(in) :: what
-        character(*), intent(in), optional :: a, b
+        character(*), intent(in), optional :: a, b, c
         type(job_t) :: job
         job%program = self
         call job%arguments%push('as')
         call job%arguments%push(what)
         if (present(a)) call job%arguments%push(a)
         if (present(b)) call job%arguments%push(b)
+        if (present(c)) call job%arguments%push(c)
     end function self_as
 
     function plain(text) result(lines)
@@ -675,6 +689,19 @@ contains
         call file_lock(other, st)
         call test_assert(suite, st%ok(), 'its lock is free later', message(st))
         call test_assert(suite, file_exists(base // '/locked') .and. .not. ticks(base // '/locked'), 'and its program gone')
+        call file_close(other, st)
+        call program_close(run, ending)
+        if (system_name() == 'windows') return
+        ! its program has started another in a session of its own
+        name = base // '/large'
+        call program_start(run, self_as('crash with lock', name // ' crash', name, 'stays'), st)
+        call program_result(run, dead, st, wait=.true.)
+        call file_open(other, name // ' crash', OPEN_READ_WRITE, st)
+        call file_lock(other, st)
+        call file_open(mine, name // '.lock', OPEN_READ_WRITE, st)
+        call file_lock(mine, st, wait=.false.)
+        call test_assert(suite, st%ok(), 'its lock is free only after every descendant ended', message(st))
+        call file_close(mine, st)
         call file_close(other, st)
         call program_close(run, ending)
     end subroutine test_hold
