@@ -16,6 +16,7 @@ module fortstd_string
     contains
         procedure :: push => list_push
         procedure :: get => list_get
+        procedure :: sort => list_sort
     end type string_list_t
 
     type, public :: builder_t
@@ -33,6 +34,55 @@ module fortstd_string
         strip, repeat_str, split, join
 
 contains
+
+    subroutine list_sort(self)
+        !! By the bytes, so capital letters come before small ones.
+        class(string_list_t), intent(inout) :: self
+        character(len=:), allocatable :: last
+        integer :: k
+        do k = self%n / 2, 1, -1
+            call sift(k, self%n)
+        end do
+        do k = self%n, 2, -1
+            call move_alloc(self%items(k)%s, last)
+            call move_alloc(self%items(1)%s, self%items(k)%s)
+            call move_alloc(last, self%items(1)%s)
+            call sift(1, k - 1)
+        end do
+    contains
+        subroutine sift(first, n)
+            !! Moves an item down until none below it is larger.
+            integer, intent(in) :: first, n
+            character(len=:), allocatable :: item
+            integer :: at, below
+            call move_alloc(self%items(first)%s, item)
+            at = first
+            do
+                below = 2 * at
+                if (below > n) exit
+                if (below < n) then
+                    if (before(self%items(below)%s, self%items(below + 1)%s)) below = below + 1
+                end if
+                if (.not. before(item, self%items(below)%s)) exit
+                call move_alloc(self%items(below)%s, self%items(at)%s)
+                at = below
+            end do
+            call move_alloc(item, self%items(at)%s)
+        end subroutine sift
+    end subroutine list_sort
+
+    pure logical function before(a, b)
+        !! The operators for text compare by the collating sequence of the
+        !! compiler and take missing letters as blanks.
+        character(*), intent(in) :: a, b
+        integer :: k
+        do k = 1, min(len(a), len(b))
+            if (a(k:k) == b(k:k)) cycle
+            before = iachar(a(k:k)) < iachar(b(k:k))
+            return
+        end do
+        before = len(a) < len(b)
+    end function before
 
     subroutine list_push(self, s)
         class(string_list_t), intent(inout) :: self

@@ -4,7 +4,7 @@ program test_string
         test_assert, test_assert_equal_int, &
         test_assert_equal_str
     use fortstd_string, only: to_lower, to_upper, split, join, starts_with, ends_with, &
-        contains_str, replace_str => replace_all, find_str, strip, repeat_str
+        contains_str, replace_str => replace_all, find_str, strip, repeat_str, string_list_t
     use fortstd_utf8, only: utf8_len => utf8_count
     implicit none
 
@@ -18,10 +18,45 @@ program test_string
     call test_replace(suite)
     call test_strip(suite)
     call test_utf8_len(suite)
+    call test_sort()
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 
 contains
+
+    subroutine test_sort()
+        !! By bytes: a shorter name first, a letter beyond ASCII last.
+        character(*), parameter :: UMLAUT = char(195) // char(164)
+        type(string_list_t) :: list
+        integer :: n, k, m
+        logical :: right
+        call list%sort()
+        call test_assert_equal_int(suite, 0, list%n, 'sort nothing')
+        call list%push('b/c')
+        call list%push(UMLAUT)
+        call list%push('b')
+        call list%push('b-c')
+        call list%push('B')
+        call list%push('b ')
+        call list%push('b')
+        call list%sort()
+        call test_assert(suite, list%get(1) == 'B' .and. len(list%get(2)) == 1 .and. len(list%get(3)) == 1 .and. &
+            len(list%get(4)) == 2 .and. list%get(5) == 'b-c' .and. list%get(6) == 'b/c' .and. &
+            list%get(7) == UMLAUT, 'order of bytes')
+        right = .true.
+        do n = 1, 40
+            list = string_list_t()
+            do k = 1, n
+                m = modulo(k * 17, 41)          ! all different
+                call list%push(achar(48 + m / 10) // achar(48 + modulo(m, 10)))
+            end do
+            call list%sort()
+            do k = 2, n
+                right = right .and. llt(list%items(k - 1)%s, list%items(k)%s)
+            end do
+        end do
+        call test_assert(suite, right, 'lists of 1 to 40')
+    end subroutine test_sort
 
     subroutine test_to_lower_upper(suite)
         type(test_suite_t), intent(inout) :: suite
