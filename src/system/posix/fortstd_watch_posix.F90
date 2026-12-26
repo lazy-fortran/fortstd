@@ -594,13 +594,14 @@ contains
         queue%sources(index)%operation = c_null_ptr
     end subroutine watch_end
 
-    subroutine nothing(context) bind(C)
+    recursive subroutine nothing(context) bind(C)
         type(c_ptr), value :: context
     end subroutine nothing
 
-    subroutine tell(stream, info, n, paths, flags, ids) bind(C)
-        !! Runs on the thread of the stream. For each event the pipe gets the
-        !! flags, the length of the path and the path.
+    recursive subroutine tell(stream, info, n, paths, flags, ids) bind(C)
+        !! Runs on the thread of the stream, for several streams at once. For
+        !! each event the pipe gets the flags, the length of the path and the
+        !! path.
         type(c_ptr), value :: stream, info
         integer(c_size_t), value :: n
         type(c_ptr), intent(in) :: paths(*)
@@ -618,7 +619,7 @@ contains
         end do
     end subroutine tell
 
-    logical function all_written(fd, bytes, n)
+    recursive logical function all_written(fd, bytes, n)
         integer(c_int), intent(in) :: fd
         type(c_ptr), intent(in) :: bytes
         integer(c_size_t), intent(in) :: n

@@ -18,14 +18,14 @@ module fortstd_system
     public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_START_PROGRAMS
     public :: file_t, folder_t, file_info_t
 
-    public :: system_can, system_cores, system_memory, system_page_size, system_process_id, &
-        system_user_id, system_is_terminal, system_name
+    public :: system_can, system_cores, system_memory, system_memory_free, system_page_size, system_process_id, &
+        system_user_id, system_is_terminal, system_name, system_set_variable
     public :: file_open, file_close, file_read_at, file_write_at, file_sync, file_resize, file_lock, &
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
         file_set_permissions, file_set_modified, file_remove, file_is_program
     public :: folder_open, folder_close, folder_exists, folder_list, folder_create, folder_remove, &
         folder_remove_tree, folder_sync, folder_free_space, folder_temporary, folder_create_temporary
-    public :: name_rename, name_resolve, link_create, link_read, program_find
+    public :: name_rename, name_resolve, link_create, link_read, program_find, program_own
     public :: time_now, time_steady, time_sleep
     public :: random_bytes, random_name
 
@@ -63,6 +63,7 @@ contains
     end function system_name
 
     integer function system_cores()
+        !! Those this program may use.
         system_cores = host_cores()
     end function system_cores
 
@@ -70,6 +71,33 @@ contains
         !! Bytes of main memory, 0 if unknown.
         system_memory = host_memory()
     end function system_memory
+
+    integer(int64) function system_memory_free()
+        !! Bytes that new work can get without others losing theirs, 0 if
+        !! unknown. On macOS all main memory.
+        system_memory_free = host_memory_free()
+    end function system_memory_free
+
+    subroutine system_set_variable(name, value, status)
+        !! Sets a variable in the environment of this program, and removes it
+        !! without a value. No thread may read or write the environment
+        !! meanwhile. Programs get their own with `job%environment`.
+        character(*), intent(in) :: name
+        character(*), intent(in), optional :: value
+        type(status_t), intent(out) :: status
+        if (.not. usable(name, 'set variable', status)) return
+        if (index(name, '=') > 0) then
+            status = status_fail(STD_ERR_ARGUMENT, 'set variable: "=" in the name')
+            return
+        end if
+        if (present(value)) then
+            if (index(value, c_null_char) > 0) then
+                status = status_fail(STD_ERR_ARGUMENT, 'set variable ' // name // ': NUL in the value')
+                return
+            end if
+        end if
+        call report(status, host_variable(name, value), 'set variable', name)
+    end subroutine system_set_variable
 
     integer(int64) function system_page_size()
         system_page_size = host_page_size()
@@ -449,6 +477,13 @@ contains
         file_is_program = usable(name, 'look at', status)
         if (file_is_program) file_is_program = host_is_program(name, at)
     end function file_is_program
+
+    subroutine program_own(path, status)
+        !! The file of this program, without symbolic links.
+        character(len=:), allocatable, intent(out) :: path
+        type(status_t), intent(out) :: status
+        call report(status, host_own_program(path), 'own program')
+    end subroutine program_own
 
     subroutine program_find(command, path, status)
         !! The file that a shell would start for `command`: the name itself if it

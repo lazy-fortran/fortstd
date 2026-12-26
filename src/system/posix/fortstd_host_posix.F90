@@ -15,7 +15,8 @@ module fortstd_host_posix
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
-        host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
+        host_process_id, host_cores, host_page_size, host_memory, host_can, &
+        host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program, last_error
 
@@ -383,6 +384,38 @@ module fortstd_host_posix
             integer(long_kind) :: value
         end function c_sysconf
 
+        function c_setenv(name, value, replace) bind(C, name='setenv') result(rc)
+            import :: c_int, c_char
+            character(kind=c_char), intent(in) :: name(*), value(*)
+            integer(c_int), value :: replace
+            integer(c_int) :: rc
+        end function c_setenv
+
+        function c_unsetenv(name) bind(C, name='unsetenv') result(rc)
+            import :: c_int, c_char
+            character(kind=c_char), intent(in) :: name(*)
+            integer(c_int) :: rc
+        end function c_unsetenv
+
+#ifdef FORTSTD_LINUX
+        function c_affinity(process, n, set) bind(C, name='sched_getaffinity') result(rc)
+            import :: c_int, c_int64_t, size_kind
+            integer(c_int), value :: process
+            integer(size_kind), value :: n
+            integer(c_int64_t), intent(inout) :: set(*)
+            integer(c_int) :: rc
+        end function c_affinity
+#endif
+
+#ifdef FORTSTD_MACOS
+        function c_executable(path, n) bind(C, name='_NSGetExecutablePath') result(rc)
+            import :: c_int, c_int32_t, c_char
+            character(kind=c_char), intent(inout) :: path(*)
+            integer(c_int32_t), intent(inout) :: n
+            integer(c_int) :: rc
+        end function c_executable
+#endif
+
         function c_strerror(number) bind(C, name='strerror') result(text)
             import :: c_int, c_ptr
             integer(c_int), value :: number
@@ -392,7 +425,7 @@ module fortstd_host_posix
 
 contains
 
-    integer(c_int) function last_error()
+    recursive integer(c_int) function last_error()
         integer(c_int), pointer :: e
         call c_f_pointer(c_errno(), e)
         last_error = e
@@ -889,8 +922,119 @@ contains
     end function host_resolve
 
     integer function host_cores()
-        host_cores = max(1, int(c_sysconf(SC_CORES)))
+#ifdef FORTSTD_LINUX
+        integer(c_int64_t) :: set(128)
+        integer :: quota
+#endif
+        host_cores = int(c_sysconf(SC_CORES))
+#ifdef FORTSTD_LINUX
+        set = 0
+        if (c_affinity(0_c_int, int(size(set) * 8, size_kind), set) >= 0) &
+            host_cores = min(host_cores, sum(popcnt(set)))
+        quota = cores_of_group()
+        if (quota > 0) host_cores = min(host_cores, quota)
+#endif
+        host_cores = max(1, host_cores)
     end function host_cores
+
+#ifdef FORTSTD_LINUX
+    integer function cores_of_group() result(cores)
+        !! Containers limit the time of all processors together, not which ones
+        !! are used. The narrowest limit of the group and those above it, 0
+        !! without one.
+        character(*), parameter :: ROOT = '/sys/fs/cgroup'
+        character(len=:), allocatable :: line, group
+        integer(int64) :: time, period
+        integer :: k, status
+        cores = 0
+        k = 0
+        do
+            k = k + 1
+            if (.not. line_of('/proc/self/cgroup', k, line)) return
+            if (index(line, '0::') == 1) exit
+        end do
+        group = line(4:)
+        do
+            if (line_of(ROOT // group // '/cpu.max', 1, line)) then
+                read (line, *, iostat=status) time, period      ! "max" is no number
+                if (status == 0 .and. period > 0) then
+                    k = max(1, int((time + period - 1) / period))
+                    if (cores == 0 .or. k < cores) cores = k
+                end if
+            end if
+            k = index(group, '/', back=.true.)
+            if (k == 0) exit
+            group = group(1:k - 1)
+        end do
+    end function cores_of_group
+
+    logical function line_of(name, number, line)
+        !! These files tell no size, so they are not read like others.
+        character(*), intent(in) :: name
+        integer, intent(in) :: number
+        character(len=:), allocatable, intent(out) :: line
+        character(len=4200) :: buffer
+        integer :: unit, k, status
+        line_of = .false.
+        line = ''
+        open (newunit=unit, file=name, status='old', action='read', iostat=status)
+        if (status /= 0) return
+        do k = 1, number
+            read (unit, '(a)', iostat=status) buffer
+            if (status /= 0) exit
+        end do
+        close (unit)
+        line_of = status == 0
+        if (line_of) line = trim(buffer)
+    end function line_of
+#endif
+
+    integer(int64) function host_memory_free() result(bytes)
+#ifdef FORTSTD_LINUX
+        character(len=:), allocatable :: line
+        integer :: k, status
+        k = 0
+        do while (line_of('/proc/meminfo', k + 1, line))
+            k = k + 1
+            if (index(line, 'MemAvailable:') /= 1) cycle
+            read (line(14:), *, iostat=status) bytes
+            if (status /= 0) exit
+            bytes = bytes * 1024
+            return
+        end do
+#endif
+        ! macOS takes memory back from caches and compresses the rest.
+        bytes = host_memory()
+    end function host_memory_free
+
+    integer(c_int) function host_own_program(path) result(e)
+        character(len=:), allocatable, intent(out) :: path
+#ifdef FORTSTD_LINUX
+        e = host_resolve('/proc/self/exe', path)
+#else
+#ifdef FORTSTD_MACOS
+        character(len=4097) :: buffer
+        integer(c_int32_t) :: n
+        n = len(buffer)
+        path = ''
+        e = ENOENT
+        if (c_executable(buffer, n) == 0) e = host_resolve(buffer(1:index(buffer, c_null_char) - 1), path)
+#else
+        path = ''
+        e = ENOENT
+#endif
+#endif
+    end function host_own_program
+
+    integer(c_int) function host_variable(name, value) result(e)
+        character(*), intent(in) :: name
+        character(*), intent(in), optional :: value
+        if (present(value)) then
+            e = outcome(c_setenv(name // c_null_char, value // c_null_char, 1_c_int))
+        else
+            e = outcome(c_unsetenv(name // c_null_char))
+        end if
+    end function host_variable
 
     integer(int64) function host_page_size()
         host_page_size = c_sysconf(SC_PAGE)
