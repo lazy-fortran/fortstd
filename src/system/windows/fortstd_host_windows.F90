@@ -15,7 +15,8 @@ module fortstd_host_windows
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
-        host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
+        host_process_id, host_cores, host_page_size, host_memory, host_can, &
+        host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program, wide, narrow
 
@@ -344,6 +345,21 @@ module fortstd_host_windows
             integer(c_int64_t), intent(inout) :: words(*)
             integer(c_int) :: ok
         end function w_memory
+
+        function w_own_name(module, path, n) bind(C, name='GetModuleFileNameW') result(got)
+            import :: DW, WC, c_ptr
+            type(c_ptr), value :: module
+            integer(WC), intent(inout) :: path(*)
+            integer(DW), value :: n
+            integer(DW) :: got
+        end function w_own_name
+
+        function c_putenv(name, value) bind(C, name='_wputenv_s') result(e)
+            ! Also changes what the C library, and so the compiler, reads.
+            import :: WC, c_int
+            integer(WC), intent(in) :: name(*), value(*)
+            integer(c_int) :: e
+        end function c_putenv
 
         function w_message(flags, source, number, language, text, size, arguments) &
                 bind(C, name='FormatMessageW') result(n)
@@ -927,6 +943,37 @@ contains
         ok = w_memory(words)
         host_memory = words(2)
     end function host_memory
+
+    integer(int64) function host_memory_free()
+        integer(c_int64_t) :: words(8)
+        integer(c_int) :: ok
+        words = 0
+        words(1) = 64
+        ok = w_memory(words)
+        host_memory_free = words(3)
+    end function host_memory_free
+
+    integer(c_int) function host_own_program(path) result(e)
+        character(len=:), allocatable, intent(out) :: path
+        integer(WC), allocatable :: w(:)
+        integer(DW) :: n
+        allocate (w(32768))
+        n = w_own_name(c_null_ptr, w, int(size(w), DW))
+        e = 0
+        if (n == 0 .or. n >= size(w)) e = w_last_error()
+        call narrow(w(1:n), path)
+    end function host_own_program
+
+    integer(c_int) function host_variable(name, value) result(e)
+        character(*), intent(in) :: name
+        character(*), intent(in), optional :: value
+        e = 0
+        if (present(value)) then
+            if (c_putenv(wide(name), wide(value)) /= 0) e = ERR_INVALID_PARAMETER
+        else
+            if (c_putenv(wide(name), wide('')) /= 0) e = ERR_INVALID_PARAMETER
+        end if
+    end function host_variable
 
     logical function host_can(ability)
         !! Links need a right that ordinary users may lack, and only the

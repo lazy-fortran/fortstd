@@ -42,6 +42,7 @@ program test_system
     call test_assert(suite, system_cores() >= 1, 'number of cores')
     call test_assert(suite, modulo(system_page_size(), 4096_int64) == 0, 'page size')
     if (system_can(CAN_USE_FILES)) call test_assert(suite, system_memory() > 2_int64**28, 'main memory')
+    call test_own()
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 
@@ -53,6 +54,33 @@ contains
         text = ''
         if (allocated(status%message)) text = status%message
     end function message
+
+    subroutine test_own()
+        !! What belongs to this program.
+        type(status_t) :: st
+        character(len=:), allocatable :: path
+        character(len=20) :: value
+        integer :: n, found
+        if (.not. system_can(CAN_USE_FILES)) return
+        call test_assert(suite, system_memory_free() > 2_int64**20 .and. &
+            system_memory_free() <= system_memory(), 'free memory')
+        if (system_can(CAN_START_PROGRAMS)) then
+            call program_own(path, st)
+            call test_assert(suite, st%ok() .and. file_is_program(path), 'own program', message(st))
+            call test_assert(suite, index(path, 'test_system') > 0, 'its name', path)
+        end if
+        call system_set_variable('FORTSTD_TEST', 'a b=c', st)
+        call get_environment_variable('FORTSTD_TEST', value, n, found)
+        call test_assert(suite, st%ok() .and. found == 0 .and. value(1:n) == 'a b=c', 'set variable', message(st))
+        call system_set_variable('FORTSTD_TEST', 'other', st)
+        call get_environment_variable('FORTSTD_TEST', value, n, found)
+        call test_assert(suite, st%ok() .and. value(1:n) == 'other', 'replaced variable', message(st))
+        call system_set_variable('FORTSTD_TEST', status=st)
+        call get_environment_variable('FORTSTD_TEST', value, n, found)
+        call test_assert(suite, st%ok() .and. found == 1, 'removed variable', message(st))
+        call system_set_variable('A=B', 'c', st)
+        call test_assert_equal_int(suite, STD_ERR_ARGUMENT, st%code, 'no variable name')
+    end subroutine test_own
 
     subroutine test_handles()
         type(file_t) :: file

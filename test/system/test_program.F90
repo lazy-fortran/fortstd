@@ -44,6 +44,7 @@ contains
             call test_exit_codes()
             call test_arguments()
             call test_environment()
+            call test_cores()
             call test_folder()
             call test_files()
             call test_large()
@@ -113,6 +114,8 @@ contains
             call get_argument(3, text)
             read (text, *) k
             call time_sleep(k * SECOND / 1000)
+        case ('cores')
+            print '(i0)', system_cores()
         case ('busy')
             allocate (filled(int(80 * MIB / 4)))
             filled = 1.0
@@ -220,6 +223,36 @@ contains
         call test_assert_equal_str(suite, 'done' // LF, plain(error), 'its error output')
         call test_assert(suite, result%exit_code == 0 .and. .not. result%stopped, 'ended by itself')
     end subroutine test_text
+
+    subroutine test_cores()
+        !! A program bound to one processor counts one.
+        type(job_t) :: job, own
+        type(program_result_t) :: result
+        character(len=:), allocatable :: output, taskset
+        character(len=200) :: line
+        integer :: unit, status, last
+        if (system_name() /= 'linux') return
+        call program_find('taskset', taskset, st)
+        if (.not. st%ok()) return
+        open (newunit=unit, file='/proc/self/status', status='old', action='read')
+        do
+            read (unit, '(a)', iostat=status) line
+            if (status /= 0) exit
+            if (index(line, 'Cpus_allowed_list:') == 1) exit
+        end do
+        close (unit)
+        line = adjustl(line(20:))
+        last = scan(line, '-, ') - 1
+        own = self_as('cores')
+        job%program = taskset
+        call job%arguments%push('-c')
+        call job%arguments%push(line(1:last))
+        call job%arguments%push(own%program)
+        call job%arguments%push('as')
+        call job%arguments%push('cores')
+        call program_run(job, result, st, output=output)
+        call test_assert_equal_str(suite, '1' // new_line('a'), plain(output), 'bound to one processor')
+    end subroutine test_cores
 
     subroutine test_exit_codes()
         type(program_result_t) :: result

@@ -15,7 +15,8 @@ module fortstd_host_none
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
-        host_process_id, host_cores, host_page_size, host_memory, host_can, host_error_code, &
+        host_process_id, host_cores, host_page_size, host_memory, host_can, &
+        host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program
 
@@ -231,6 +232,22 @@ contains
     integer(int64) function host_memory()
         host_memory = 0
     end function host_memory
+
+    integer(int64) function host_memory_free()
+        host_memory_free = 0
+    end function host_memory_free
+
+    integer(c_int) function host_own_program(path) result(e)
+        character(len=:), allocatable, intent(out) :: path
+        path = ''
+        e = MISSING
+    end function host_own_program
+
+    integer(c_int) function host_variable(name, value) result(e)
+        character(*), intent(in) :: name
+        character(*), intent(in), optional :: value
+        e = MISSING
+    end function host_variable
 
     logical function host_can(ability)
         integer, intent(in) :: ability
