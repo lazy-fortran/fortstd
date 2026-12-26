@@ -10,7 +10,7 @@ module fortstd_program_posix
     use fortstd_string, only: string_list_t
     use fortstd_system_types, only: NO_HANDLE
     use fortstd_host_posix, only: host_close, last_error
-    use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting, keep_private
+    use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end
     use fortstd_guard_posix, only: guard_add, guard_remove
     use fortstd_usage_posix, only: append, children_of, usage_add, own_peak
     use fortstd_watch_posix, only: watch_begin, watch_take, watch_end
@@ -25,7 +25,7 @@ module fortstd_program_posix
     integer(c_int), parameter :: EPERM = 1, ESRCH = 3, EINTR = 4, ECHILD = 10, EINVAL = 22, EPIPE = 32
     integer(c_int), parameter :: SIGKILL = 9, SIGPIPE = 13, SIGTERM = 15
     integer(c_int), parameter :: O_RDWR = 2
-    integer(c_int), parameter :: SEEK_START = 0, SEEK_FROM_END = 2
+    integer(c_int), parameter :: SEEK_START = 0
     integer(c_int), parameter :: P_PID = 1, WNOHANG = 1, WEXITED = 4
     integer(c_short), parameter :: SPAWN_DEFAULTS = 4, SPAWN_MASK = 8
     integer(c_short), parameter :: POLLIN = 1, POLLOUT = 4
@@ -483,14 +483,15 @@ contains
             type(stream_t), intent(in) :: stream
             integer(c_int), intent(in) :: fd, end
             integer(c_int64_t) :: position
-            integer(c_int) :: from
             select case (stream%kind)
             case (STREAM_PIPE)
                 call keep(e, c_actions_dup2(actions, end, fd))
             case (STREAM_FILE)
-                from = SEEK_START
-                if (stream%append) from = SEEK_FROM_END
-                position = c_lseek(int(stream%file%handle, c_int), 0_c_int64_t, from)
+                if (stream%append) then
+                    call write_at_end(int(stream%file%handle, c_int))
+                else
+                    position = c_lseek(int(stream%file%handle, c_int), 0_c_int64_t, SEEK_START)
+                end if
                 call keep(e, c_actions_dup2(actions, int(stream%file%handle, c_int), fd))
             case (STREAM_OUTPUT)
                 call keep(e, c_actions_dup2(actions, 1_c_int, fd))
@@ -595,10 +596,10 @@ contains
             (iand(usage(2), LOW) + iand(usage(4), LOW)) * 1000_int64
         run%result%peak_memory = usage(5) * MEMORY_UNIT
         ! Linux counts the caller's memory for a program that it starts.
-        if (run%usage%peak_memory > 0 .and. run%result%peak_memory <= own_peak()) &
-            run%result%peak_memory = run%usage%peak_memory
-        run%result%peak_memory = max(run%result%peak_memory, run%usage%peak_memory)
-        run%usage%peak_memory = run%result%peak_memory
+        if (run%result%peak_memory > own_peak()) then
+            run%usage%peak_memory = max(run%result%peak_memory, run%usage%peak_memory)
+        end if
+        if (run%usage%peak_memory > 0) run%result%peak_memory = run%usage%peak_memory
         if (run%group /= NO_HANDLE .and. .not. run%leave_descendants) call await_group(pid)
     end function jobs_collect
 
@@ -607,8 +608,13 @@ contains
         integer(c_int), intent(in) :: group
         type(pollfd_t) :: nothing(1)
         integer(c_int) :: rc
+        integer(c_int64_t) :: usage(32)
+        integer(c_int) :: status
         integer :: k
         do k = 1, 1000
+            ! Linux gives orphans to a caller that asked for them.
+            do while (c_wait4(-group, status, WNOHANG, usage) > 0)
+            end do
             if (c_kill(-group, 0_c_int) /= 0) exit
             rc = c_poll(nothing, 0_c_long, 1_c_int)
         end do

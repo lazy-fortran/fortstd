@@ -1,7 +1,7 @@
 program test_program
     !! Programs, pipes and waiting. This program starts itself as the other
     !! program, so that the tests need no tool of the system.
-    use iso_c_binding, only: c_null_char
+    use iso_c_binding, only: c_int, c_long, c_null_char
     use iso_fortran_env, only: int64, error_unit, output_unit
     use fortstd_status
     use fortstd_string, only: string_list_t
@@ -14,6 +14,22 @@ program test_program
     interface
         subroutine c_abort() bind(C, name='abort')
         end subroutine c_abort
+
+#ifdef FORTSTD_LINUX
+        function c_prctl(option, value, a, b, c) bind(C, name='prctl') result(rc)
+            import :: c_int, c_long
+            integer(c_int), value :: option
+            integer(c_long), value :: value, a, b, c
+            integer(c_int) :: rc
+        end function c_prctl
+
+        function c_waitpid(pid, status, options) bind(C, name='waitpid') result(found)
+            import :: c_int
+            integer(c_int), value :: pid, options
+            integer(c_int), intent(out) :: status
+            integer(c_int) :: found
+        end function c_waitpid
+#endif
     end interface
 
     integer(int64), parameter :: SECOND = 1000000000_int64, MIB = 1048576_int64
@@ -52,6 +68,10 @@ contains
             call test_cores()
             call test_folder()
             call test_files()
+            call test_common_log()
+#ifdef FORTSTD_LINUX
+            call test_adopted()
+#endif
             call test_large()
             call test_unread_input()
             call test_limit()
@@ -384,6 +404,68 @@ contains
         call program_run(job, result, st, output=text)
         call test_assert_equal_str(suite, '', text, 'no input is an empty one')
     end subroutine test_files
+
+    subroutine test_common_log()
+        !! The caller adds a line between two lines of the program.
+        type(job_t) :: job
+        type(program_t) :: run
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(program_result_t) :: result
+        character(len=:), allocatable :: text
+        character, parameter :: LF = new_line('a')
+        character(*), parameter :: ADDED = 'a longer line of the caller' // LF
+        type(file_t) :: own
+        integer :: k
+        call file_write_all(base // '/common', 'before' // LF, st)
+        job = self_as('echo')
+        job%input%kind = STREAM_PIPE
+        job%output = stream_t(STREAM_FILE, append=.true.)
+        job%error%kind = STREAM_NOTHING
+        call file_open(job%output%file, base // '/common', OPEN_WRITE, st)
+        call queue_open(queue, st)
+        call program_start(run, job, st)
+        call test_assert(suite, st%ok(), 'a common log', message(st))
+        call queue_write(queue, run%input, '1' // LF, 1, st)
+        call queue_wait(queue, event, st, 20 * SECOND)
+        do k = 1, 1000
+            call file_read_all(base // '/common', text, st)
+            if (index(text, 'got 1') > 0) exit
+            call time_sleep(SECOND / 100)
+        end do
+        call file_open(own, base // '/common', OPEN_WRITE, st)
+        call file_write_at(own, len(text, int64), ADDED, len(ADDED, int64), st)
+        call test_assert(suite, st%ok(), 'the line of the caller', message(st))
+        call file_close(own, st)
+        call queue_write(queue, run%input, '2' // LF, 1, st)
+        call queue_wait(queue, event, st, 20 * SECOND)
+        call pipe_close(run%input, st)
+        call program_result(run, result, st, wait=.true.)
+        call queue_close(queue, st)
+        call program_close(run, st)
+        call file_close(job%output%file, st)
+        call file_read_all(base // '/common', text, st)
+        call test_assert_equal_str(suite, 'before' // LF // 'got 1' // LF // ADDED // &
+            'got 2' // LF, plain(text), 'nobody writes over the other')
+    end subroutine test_common_log
+
+#ifdef FORTSTD_LINUX
+    subroutine test_adopted()
+        !! Descendants of a program become children of a caller that wants that.
+        integer(c_int), parameter :: ADOPT = 36, NO_WAIT = 1
+        type(program_result_t) :: result
+        integer(c_int) :: rc, status
+        integer(int64) :: before
+        rc = c_prctl(ADOPT, 1_c_long, 0_c_long, 0_c_long, 0_c_long)
+        call test_assert(suite, rc == 0, 'adopt orphans')
+        before = time_steady()
+        call program_run(self_as('parent', base // '/adopted', 'ends'), result, st)
+        call test_assert(suite, st%ok() .and. result%exit_code == 0, 'a program with an orphan', message(st))
+        call test_assert(suite, time_steady() - before < SECOND * 9 / 10, 'nothing waits for it')
+        call test_assert(suite, c_waitpid(-1_c_int, status, NO_WAIT) <= 0, 'it is collected')
+        rc = c_prctl(ADOPT, 0_c_long, 0_c_long, 0_c_long, 0_c_long)
+    end subroutine test_adopted
+#endif
 
     subroutine test_large()
         type(program_result_t) :: result

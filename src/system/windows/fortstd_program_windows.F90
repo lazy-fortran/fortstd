@@ -34,6 +34,9 @@ module fortstd_program_windows
         NAME_SIZE_TIME = 1 + 2 + 8 + 16, ATTRIBUTES_SECURITY = 4 + 256, ERR_TOO_MANY_CHANGES = 1022
     integer(DW), parameter :: STOPPED_CODE = 137        ! as of a killed program in a shell
     integer(c_intptr_t), parameter :: KEY_WAKE = 1
+    ! add data, read attributes and wait. Without the right to write, Windows
+    ! puts everything at the end.
+    integer(DW), parameter :: APPEND_ONLY = int(z'100084', DW)
     integer, parameter :: BLOCK = 65536
 
     type, bind(C) :: overlapped_t
@@ -657,9 +660,14 @@ contains
             case (STREAM_PIPE)
                 e = make_pipe(to_child, own(slot), given(slot))
             case (STREAM_FILE)
-                e = outcome(w_seek(int(stream%file%handle, HND), 0_c_int64_t, c_null_ptr, &
-                    merge(2_DW, 0_DW, stream%append)))
-                if (e == 0) e = passed_on(int(stream%file%handle, HND), given(slot))
+                if (stream%append) then
+                    e = outcome(w_duplicate(THIS_PROCESS, int(stream%file%handle, HND), THIS_PROCESS, &
+                        given(slot), APPEND_ONLY, 1_c_int, 0_DW))
+                    if (e /= 0) given(slot) = 0
+                else
+                    e = outcome(w_seek(int(stream%file%handle, HND), 0_c_int64_t, c_null_ptr, 0_DW))
+                    if (e == 0) e = passed_on(int(stream%file%handle, HND), given(slot))
+                end if
             case (STREAM_OUTPUT)
                 given(slot) = given(2)
             case (STREAM_SAME)
