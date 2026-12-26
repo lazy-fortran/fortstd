@@ -81,7 +81,7 @@ Order of the users. Each one deletes its own C in the same change:
 | Repository | C lines now | Replaced by |
 |---|---|---|
 | fx | 5,900 | files of the store. The rules of the store become Fortran |
-| fo | 10,900 | programs, folders, state of Gremlin |
+| fo | none, done | |
 | dat, Forty | none, direct calls | files, programs with access lists |
 | fortweb | none, direct calls | network, waiting, watching, programs without `fork` |
 | fortmcp | 50 | waiting |
