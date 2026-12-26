@@ -29,7 +29,7 @@ platform.windows.preprocess.cpp.macros = ["FORTSTD_WINDOWS"]
 default = ["platform"]
 
 [dependencies]
-fortrt = { git = "https://github.com/lazy-fortran/fortrt.git", rev = "017e8243131d073e1414f09434a7813697526bf7" }
+fortrt = { git = "https://github.com/lazy-fortran/fortrt.git", rev = "47ae7ab105b1228c1b4d8feec47d11c43a0f17d2" }
 
 [dev-dependencies]
 fortplate = { git = "https://github.com/lazy-fortran/fortplate.git", rev = "9c3e307d4c59d21b1376bb8cc80995b6ed425ae3" }
