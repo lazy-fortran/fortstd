@@ -1,7 +1,7 @@
 #ifdef FORTSTD_POSIX
 module fortstd_host_posix
-    !! Files, folders, clock and random bytes on Linux and macOS through their
-    !! C library. Each function returns 0 or the error number of the system.
+    !! Files, folders, clock and random bytes on Linux, on macOS and in the
+    !! browser through their C library, which in the browser is Emscripten's. Each function returns 0 or the error number of the system.
     use iso_c_binding
     use iso_fortran_env, only: int64
     use fortstd_status
@@ -18,7 +18,16 @@ module fortstd_host_posix
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program
 
-    integer(c_int), parameter :: EINTR = 4, EEXIST = 17, EINVAL = 22, EIO = 5
+#ifdef FORTSTD_WEB
+    ! The addresses have 32 bits, whatever processor the compiler runs on.
+    integer, parameter :: size_kind = c_int32_t, long_kind = c_int32_t
+    integer(c_int), parameter :: EINTR = 27, EEXIST = 20, EINVAL = 28, EIO = 29, ENOENT = 44, &
+        ENOTDIR = 54, EPERM = 63, EACCES = 2, EROFS = 69, EBUSY = 10, ETXTBSY = 74
+#else
+    integer, parameter :: size_kind = c_size_t, long_kind = c_long
+    integer(c_int), parameter :: EINTR = 4, EEXIST = 17, EINVAL = 22, EIO = 5, ENOENT = 2, &
+        ENOTDIR = 20, EPERM = 1, EACCES = 13, EROFS = 30, EBUSY = 16, ETXTBSY = 26
+#endif
     integer(c_int), parameter :: LOCK_SH = 1, LOCK_EX = 2, LOCK_NB = 4, LOCK_UN = 8
     integer, parameter :: S_IFMT = int(o'170000'), S_IFDIR = int(o'040000'), &
         S_IFREG = int(o'100000'), S_IFLNK = int(o'120000')
@@ -55,7 +64,9 @@ module fortstd_host_posix
         integer(c_int32_t) :: rdev_major, rdev_minor, dev_major, dev_minor
         integer(c_int64_t) :: spare(14)
     end type stat_t
-#else
+#endif
+
+#ifdef FORTSTD_MACOS
     integer(c_int), parameter :: O_CREAT = int(z'200'), O_EXCL = int(z'800'), &
         O_TRUNC = int(z'400'), O_CLOEXEC = int(z'1000000')
     integer(c_int), parameter :: AT_FDCWD = -2, AT_REMOVEDIR = 128, AT_NOFOLLOW = 32
@@ -79,16 +90,38 @@ module fortstd_host_posix
 #endif
 
     type, bind(C) :: timespec_t
-        integer(c_int64_t) :: sec, nsec
+        integer(c_int64_t) :: sec
+        integer(long_kind) :: nsec
     end type timespec_t
 
+#ifdef FORTSTD_WEB
+    integer(c_int), parameter :: O_CREAT = int(o'100'), O_EXCL = int(o'200'), &
+        O_TRUNC = int(o'1000'), O_CLOEXEC = int(o'2000000'), O_DIRECTORY = int(o'200000')
+    integer(c_int), parameter :: AT_FDCWD = -100, AT_REMOVEDIR = 512, AT_NOFOLLOW = 256
+    integer(c_int), parameter :: CLOCK_STEADY = 1
+    integer(c_int), parameter :: SC_PAGE = 30, SC_CORES = 84, SC_PAGES = 85
+    integer(c_int), parameter :: EAGAIN = 6, ENOSYS = 52, ENOTSUP = 138, &
+        ENAMETOOLONG = 37
+    integer, parameter :: TYPE_AT = 18, NAME_AT = 19
+
+    type, bind(C) :: stat_t
+        integer(c_int32_t) :: dev, mode, nlink, uid, gid, rdev
+        integer(c_int64_t) :: size
+        integer(c_int32_t) :: blksize, blocks
+        type(timespec_t) :: atime, mtime, ctime
+        integer(c_int64_t) :: ino
+    end type stat_t
+#endif
+
     interface
-#ifdef FORTSTD_LINUX
+#ifndef FORTSTD_MACOS
         function c_errno() bind(C, name='__errno_location') result(p)
             import :: c_ptr
             type(c_ptr) :: p
         end function c_errno
+#endif
 
+#ifdef FORTSTD_LINUX
         function c_openat(at, path, flags, mode) bind(C, name='openat') result(fd)
             import :: c_int, c_char
             integer(c_int), value :: at, flags, mode
@@ -103,7 +136,9 @@ module fortstd_host_posix
             type(stat_t), intent(out) :: st
             integer(c_int) :: rc
         end function c_statx
-#else
+#endif
+
+#ifdef FORTSTD_MACOS
         function c_errno() bind(C, name='__error') result(p)
             import :: c_ptr
             type(c_ptr) :: p
@@ -119,7 +154,20 @@ module fortstd_host_posix
             integer(c_long), value :: r4, r5, r6, r7, r8, mode
             integer(c_int) :: fd
         end function c_openat
+#endif
 
+#ifdef FORTSTD_WEB
+        ! The mode is a variable argument, which WebAssembly passes in memory.
+        function c_openat(at, path, flags, mode) bind(C, name='openat') result(fd)
+            import :: c_int, c_char
+            integer(c_int), value :: at, flags
+            character(kind=c_char), intent(in) :: path(*)
+            integer(c_int), intent(in) :: mode
+            integer(c_int) :: fd
+        end function c_openat
+#endif
+
+#ifndef FORTSTD_LINUX
         function c_fstatat(at, path, st, flags) bind(C, name='fstatat') result(rc)
             import :: c_int, c_char, stat_t
             integer(c_int), value :: at, flags
@@ -143,21 +191,21 @@ module fortstd_host_posix
         end function c_close
 
         function c_pread(fd, buffer, n, offset) bind(C, name='pread') result(got)
-            import :: c_int, c_char, c_size_t, c_int64_t
+            import :: c_int, c_char, c_int64_t, size_kind
             integer(c_int), value :: fd
             character(kind=c_char), intent(inout) :: buffer(*)
-            integer(c_size_t), value :: n
+            integer(size_kind), value :: n
             integer(c_int64_t), value :: offset
-            integer(c_int64_t) :: got
+            integer(size_kind) :: got
         end function c_pread
 
         function c_pwrite(fd, buffer, n, offset) bind(C, name='pwrite') result(got)
-            import :: c_int, c_char, c_size_t, c_int64_t
+            import :: c_int, c_char, c_int64_t, size_kind
             integer(c_int), value :: fd
             character(kind=c_char), intent(in) :: buffer(*)
-            integer(c_size_t), value :: n
+            integer(size_kind), value :: n
             integer(c_int64_t), value :: offset
-            integer(c_int64_t) :: got
+            integer(size_kind) :: got
         end function c_pwrite
 
         function c_fsync(fd) bind(C, name='fsync') result(rc)
@@ -215,6 +263,7 @@ module fortstd_host_posix
             integer(c_int) :: rc
         end function c_renameat
 
+#ifndef FORTSTD_WEB
         function c_rename_keep(at, from, to_at, to, flags) &
 #ifdef FORTSTD_LINUX
                 bind(C, name='renameat2') result(rc)
@@ -226,6 +275,7 @@ module fortstd_host_posix
             character(kind=c_char), intent(in) :: from(*), to(*)
             integer(c_int) :: rc
         end function c_rename_keep
+#endif
 
         function c_linkat(at, from, to_at, to, flags) bind(C, name='linkat') result(rc)
             import :: c_int, c_char
@@ -242,12 +292,12 @@ module fortstd_host_posix
         end function c_symlinkat
 
         function c_readlinkat(at, path, buffer, n) bind(C, name='readlinkat') result(got)
-            import :: c_int, c_char, c_size_t, c_int64_t
+            import :: c_int, c_char, c_int64_t, size_kind
             integer(c_int), value :: at
             character(kind=c_char), intent(in) :: path(*)
             character(kind=c_char), intent(inout) :: buffer(*)
-            integer(c_size_t), value :: n
-            integer(c_int64_t) :: got
+            integer(size_kind), value :: n
+            integer(size_kind) :: got
         end function c_readlinkat
 
         function c_fdopendir(fd) bind(C, name='fdopendir') result(dir)
@@ -290,9 +340,9 @@ module fortstd_host_posix
         end function c_nanosleep
 
         function c_getentropy(buffer, n) bind(C, name='getentropy') result(rc)
-            import :: c_int, c_char, c_size_t
+            import :: c_int, c_char, size_kind
             character(kind=c_char), intent(inout) :: buffer(*)
-            integer(c_size_t), value :: n
+            integer(size_kind), value :: n
             integer(c_int) :: rc
         end function c_getentropy
 
@@ -327,9 +377,9 @@ module fortstd_host_posix
         end function c_realpath
 
         function c_sysconf(name) bind(C, name='sysconf') result(value)
-            import :: c_int, c_long
+            import :: c_int, long_kind
             integer(c_int), value :: name
-            integer(c_long) :: value
+            integer(long_kind) :: value
         end function c_sysconf
 
         function c_strerror(number) bind(C, name='strerror') result(text)
@@ -370,7 +420,7 @@ contains
         integer(c_int), intent(in) :: at, flags, mode
         character(kind=c_char), intent(in) :: path(*)
         do
-#ifdef FORTSTD_LINUX
+#ifndef FORTSTD_MACOS
             fd = c_openat(at, path, flags, mode)
 #else
             fd = c_openat(at, path, flags, 0_c_long, 0_c_long, 0_c_long, 0_c_long, 0_c_long, &
@@ -411,7 +461,7 @@ contains
         character(kind=c_char), intent(inout) :: buffer(*)
         integer(int64), intent(out) :: got
         do
-            got = c_pread(int(handle, c_int), buffer, int(min(n, LARGEST_TRANSFER), c_size_t), offset)
+            got = c_pread(int(handle, c_int), buffer, int(min(n, LARGEST_TRANSFER), size_kind), offset)
             e = 0
             if (got >= 0) return
             e = last_error()
@@ -425,7 +475,7 @@ contains
         character(kind=c_char), intent(in) :: buffer(*)
         integer(int64), intent(out) :: got
         do
-            got = c_pwrite(int(handle, c_int), buffer, int(min(n, LARGEST_TRANSFER), c_size_t), offset)
+            got = c_pwrite(int(handle, c_int), buffer, int(min(n, LARGEST_TRANSFER), size_kind), offset)
             e = 0
             if (got == 0 .and. n > 0) e = EIO
             if (got >= 0) return
@@ -526,7 +576,14 @@ contains
         ! the number that C programs see in st_dev
         info%device = ior(ior(iand(minor, 255_int64), ishft(iand(major, 4095_int64), 8)), &
             ior(ishft(iand(minor, not(255_int64)), 12), ishft(iand(major, not(4095_int64)), 32)))
-#else
+#endif
+#ifdef FORTSTD_WEB
+        info%modified = st%mtime%sec * SECOND + st%mtime%nsec
+        info%changed = st%ctime%sec * SECOND + st%ctime%nsec
+        info%links = st%nlink
+        info%device = st%dev
+#endif
+#ifdef FORTSTD_MACOS
         info%modified = st%mtime * SECOND + st%mtime_ns
         info%changed = st%ctime * SECOND + st%ctime_ns
         info%links = iand(int(st%nlink), 65535)
@@ -563,9 +620,13 @@ contains
         character(len=:), allocatable :: path
         integer(c_int) :: fd
         ! "/." makes the system refuse anything but a folder. O_DIRECTORY has
-        ! a different value on each processor.
+        ! a different value on each processor. Emscripten ignores "/.".
         path = name // '/.' // c_null_char
+#ifdef FORTSTD_WEB
+        fd = open_at(start(at), path, ior(O_CLOEXEC, O_DIRECTORY), 0_c_int)
+#else
         fd = open_at(start(at), path, O_CLOEXEC, 0_c_int)
+#endif
         e = 0
         if (fd < 0) e = last_error()
         folder%handle = fd
@@ -672,18 +733,28 @@ contains
         logical, intent(in) :: replace
         type(folder_t), intent(in), optional :: at, to_at
         character(len=:), allocatable :: old, new
+#ifdef FORTSTD_WEB
+        type(file_info_t) :: info
+#endif
         old = from // c_null_char
         new = to // c_null_char
         if (replace) then
             e = outcome(c_renameat(start(at), old, start(to_at), new))
             return
         end if
+#ifdef FORTSTD_WEB
+        ! no other program can make the new name between these two calls
+        e = EEXIST
+        if (host_info(to, .false., info, to_at) == 0) return
+        e = outcome(c_renameat(start(at), old, start(to_at), new))
+#else
         e = outcome(c_rename_keep(start(at), old, start(to_at), new, RENAME_KEEP))
         if (e /= EINVAL .and. e /= ENOSYS .and. e /= ENOTSUP) return
         ! file systems without this call, for example NFS: a second name fails if
         ! the new one exists, then the old one goes
         e = outcome(c_linkat(start(at), old, start(to_at), new, 0_c_int))
         if (e == 0) e = outcome(c_unlinkat(start(at), old, 0_c_int))
+#endif
     end function host_rename
 
     integer(c_int) function host_link(target, name, at) result(e)
@@ -706,7 +777,7 @@ contains
         size = 256
         do
             allocate (character(len=size) :: buffer)
-            got = c_readlinkat(start(at), path, buffer, int(size, c_size_t))
+            got = c_readlinkat(start(at), path, buffer, int(size, size_kind))
             e = 0
             if (got < 0) e = last_error()
             if (got < size) exit
@@ -728,7 +799,13 @@ contains
 #ifdef FORTSTD_LINUX
         bytes = words(2) * words(5)
         total = words(2) * words(3)
-#else
+#endif
+#ifdef FORTSTD_WEB
+        ! f_frsize has 32 bits here and shares the first word with f_bsize
+        bytes = ishft(words(1), -32) * words(4)
+        total = ishft(words(1), -32) * words(2)
+#endif
+#ifdef FORTSTD_MACOS
         bytes = words(2) * iand(words(4), int(z'FFFFFFFF', int64))
         total = words(2) * iand(words(3), int(z'FFFFFFFF', int64))
 #endif
@@ -764,7 +841,7 @@ contains
         e = 0
         do while (done < n .and. e == 0)
             part = min(n - done, 256_int64)     ! most that one call gives
-            e = outcome(c_getentropy(buffer(done + 1:n), int(part, c_size_t)))
+            e = outcome(c_getentropy(buffer(done + 1:n), int(part, size_kind)))
             done = done + part
         end do
     end function host_random
@@ -835,10 +912,10 @@ contains
             code = STD_ERR_UNSUPPORTED
         else
             select case (number)
-            case (2, 20); code = STD_ERR_NOT_FOUND      ! ENOENT, ENOTDIR
-            case (1, 13, 30); code = STD_ERR_DENIED     ! EPERM, EACCES, EROFS
+            case (ENOENT, ENOTDIR); code = STD_ERR_NOT_FOUND
+            case (EPERM, EACCES, EROFS); code = STD_ERR_DENIED
             case (EEXIST); code = STD_ERR_EXISTS
-            case (16, 26); code = STD_ERR_BUSY          ! EBUSY, ETXTBSY
+            case (EBUSY, ETXTBSY); code = STD_ERR_BUSY
             case (EINVAL, ENAMETOOLONG); code = STD_ERR_ARGUMENT
             case default; code = STD_ERR_IO
             end select

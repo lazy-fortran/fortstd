@@ -142,7 +142,9 @@ contains
         call test_assert(suite, st%ok() .and. len(text) == 0, 'an empty file', message(st))
         call file_set_modified('empty', T, st, top)
         call file_info('empty', info, st, top)
-        call test_assert(suite, info%modified == T, 'set the time of the last change', message(st))
+        ! a browser keeps milliseconds
+        call test_assert(suite, abs(info%modified - T) < merge(1000000_int64, 1_int64, system_name() == 'web'), &
+            'set the time of the last change', message(st))
         call folder_list('.', names, kinds, st, top)
         call test_assert_equal_int(suite, 4, names%n, 'no temporary file is left')
     end subroutine test_whole_files
@@ -241,9 +243,11 @@ contains
             call program_find(base // '/script', path, st)
             call test_assert_equal_str(suite, base // '/script', path, 'a program given with its folder')
         end if
-        call program_find(trim(merge('cmd', 'sh ', system_name() == 'windows')), path, st)
-        call test_assert(suite, st%ok() .and. file_is_program(path) .and. &
-            scan(path, '/\') > 0, 'a program in PATH', path)
+        if (system_name() /= 'web') then
+            call program_find(trim(merge('cmd', 'sh ', system_name() == 'windows')), path, st)
+            call test_assert(suite, st%ok() .and. file_is_program(path) .and. &
+                scan(path, '/\') > 0, 'a program in PATH', path)
+        end if
         call program_find('no such program', path, st)
         call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'a missing program')
     end subroutine test_programs
@@ -282,7 +286,9 @@ contains
         call test_assert(suite, st%ok(), 'second shared lock', message(st))
         call file_unlock(second, st)
         call file_lock(second, st, wait=.false.)
-        call test_assert_equal_int(suite, STD_ERR_BUSY, st%code, 'lock against a shared lock')
+        ! a page is alone with its files, so every lock succeeds there
+        if (system_name() /= 'web') &
+            call test_assert_equal_int(suite, STD_ERR_BUSY, st%code, 'lock against a shared lock')
         call file_unlock(first, st)
         call file_lock(second, st, wait=.false.)
         call test_assert(suite, st%ok(), 'lock after the other ended', message(st))
@@ -297,7 +303,7 @@ contains
         type(folder_t) :: folder
         character(len=:), allocatable :: text
         call file_read_all('missing', text, st, top)
-        call test_assert(suite, st%code == STD_ERR_NOT_FOUND .and. st%system_error == 2 .and. &
+        call test_assert(suite, st%code == STD_ERR_NOT_FOUND .and. st%system_error == merge(44, 2, system_name() == 'web') .and. &
             index(message(st), 'missing') > 0, 'a missing file', message(st))
         call folder_open(folder, 'three', st, top)
         call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'a file is no folder')

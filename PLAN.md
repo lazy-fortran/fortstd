@@ -62,7 +62,7 @@ foreign handle returns an error instead of crashing.
 [SYSTEM.md](SYSTEM.md) describes it. Hosts are Linux, macOS and Windows, the browser reports what it lacks, FortOS follows by group:
 files, folders, clock and random bytes with its step K3, programs, waiting and limits with K4, network with K5.
 
-- [x] Types, status codes and abilities. Linux, macOS and Windows: files, folders, clock, random bytes, search for programs.
+- [x] Types, status codes and abilities. Linux, macOS, Windows and browser: files, folders, clock, random bytes, search for programs.
       `fortstd_file.c` is deleted.
 - [ ] Programs: start, stop, consumption, queue for waiting, watching folders, common memory. Linux and macOS.
 - [ ] Windows for programs, waiting and watching, from the present code in fx and fo, before fx deletes its C.

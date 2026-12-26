@@ -2,7 +2,7 @@
 
 All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
 macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). The module `fortstd_system` contains
-files, folders, clock, random bytes and the search for programs on Linux, macOS and Windows. The other groups are design. The order of work is step D5 of
+files, folders, clock, random bytes and the search for programs on Linux, macOS, Windows and in the browser. The other groups are design. The order of work is step D5 of
 [PLAN.md](PLAN.md).
 
 ```text
@@ -111,7 +111,9 @@ test/system/                       one set of tests for all
 ```
 
 - gfortran defines no macro that names the system. The feature `platform` in `fpm.toml` defines `FORTSTD_LINUX`, `FORTSTD_MACOS` or `FORTSTD_WINDOWS`,
-  and `FORTSTD_POSIX` for the first two. It names the building system, so cross-compilation has to pass the macro of the target. Without a macro every operation returns `unsupported`.
+  and `FORTSTD_POSIX` for the first two. It names the building system, so cross-compilation has to pass the macro of the target,
+  for the browser `FORTSTD_WEB` and `FORTSTD_POSIX`. Without a macro every operation returns `unsupported`.
+- In the browser the files are those of Emscripten, in memory or stored by the page. Times have milliseconds, and a lock always succeeds, since the page is alone with its files.
 - Names are UTF-8 on Windows too, also beyond 260 characters. The `open` statement of gfortran reaches only names in the code page of the system and up to 260 characters.
 - Procedures that threads may call return text through an argument. gfortran keeps the length of a function result of deferred length in static memory
   ([GCC bug 113797](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=113797)).
