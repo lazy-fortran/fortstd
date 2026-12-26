@@ -588,8 +588,9 @@ contains
     end subroutine folder_list
 
     recursive subroutine folder_create(name, status, at, permissions, parents)
-        !! With `parents` missing folders above are created too, and a folder
-        !! that is already there is no error.
+        !! With `parents=.true.` the folders above are created too if they are
+        !! missing, and a folder that is already there is no error. Without it
+        !! both are errors.
         character(*), intent(in) :: name
         type(status_t), intent(out) :: status
         type(folder_t), intent(in), optional :: at
