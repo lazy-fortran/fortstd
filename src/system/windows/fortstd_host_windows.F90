@@ -1294,7 +1294,10 @@ contains
         !! Links need a right that ordinary users may lack, and only the
         !! read-only mark exists of the permissions.
         integer, intent(in) :: ability
-        host_can = any(ability == [CAN_USE_FILES, CAN_START_PROGRAMS, CAN_MAP_FILES, CAN_USE_THREADS])
+        host_can = any(ability == [CAN_USE_FILES, CAN_START_PROGRAMS, CAN_MAP_FILES])
+#ifndef FORTSTD_SERIAL
+        host_can = host_can .or. ability == CAN_USE_THREADS
+#endif
     end function host_can
 
     integer function host_error_code(number) result(code)

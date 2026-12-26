@@ -2,6 +2,7 @@ module fortstd_threads_posix
 #ifndef FORTSTD_WINDOWS
 #ifdef FORTSTD_POSIX
 #ifndef FORTSTD_WEB
+#ifndef FORTSTD_SERIAL
     !! Threads of Linux and macOS.
     use iso_c_binding
     use iso_fortran_env, only: int64
@@ -78,8 +79,8 @@ module fortstd_threads_posix
         end function c_unlock
 
         function c_dlsym(library, name) bind(C, name='dlsym') result(address)
-            import :: c_char, c_intptr_t, c_funptr
-            integer(c_intptr_t), value :: library
+            import :: c_char, c_ptr, c_funptr
+            type(c_ptr), value :: library
             character(kind=c_char), intent(in) :: name(*)
             type(c_funptr) :: address
         end function c_dlsym
@@ -124,12 +125,13 @@ contains
         procedure(question), pointer :: in_parallel
         type(c_funptr) :: address
         host_in_openmp = .false.
-        address = c_dlsym(EVERY_LIBRARY, 'omp_in_parallel' // c_null_char)
+        address = c_dlsym(transfer(EVERY_LIBRARY, c_null_ptr), 'omp_in_parallel' // c_null_char)
         if (.not. c_associated(address)) return
         call c_f_procpointer(address, in_parallel)
         host_in_openmp = in_parallel() /= 0
     end function host_in_openmp
 
+#endif
 #endif
 #endif
 #endif
