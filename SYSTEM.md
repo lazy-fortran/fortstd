@@ -1,0 +1,117 @@
+# System interface
+
+All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
+macOS, Windows, in the browser and later on [Logos](https://github.com/lazy-fortran/logos/blob/main/DESIGN.md). State: design. The order of work is step D5 of
+[PLAN.md](PLAN.md).
+
+```text
+program, for example fo, dat, Forty
+   |                         |
+   | open, read, write       | everything else
+   v                         v
+Fortran compiler's       system interface (fortstd)
+library                      |
+   |        +--------+-------+---+----------+---------+
+   v        v        v           v          v         v
+system    Linux    macOS      Windows    browser    Logos
+```
+
+Two neighbours have interfaces of their own: display and input in [FortUI](https://github.com/lazy-fortran/fortui), GPU in the compiler and in
+[fortgfx](https://github.com/lazy-fortran/fortgfx).
+
+## Rules
+
+1. **Standard Fortran first.** A program that only reads and writes files by `open`, `read` and `write` does not need the interface. The names are absolute or come
+   from the caller.
+2. **No other way to the system.** Outside `src/system/` no repository declares a C function of the operating system or contains C source for it. The
+   automatic check in each repository reports violations. Exceptions are FortUI, fortgfx and the runtime library of ffc.
+3. **Everything is passed on explicitly.** Our programs do not use a current directory. A started program receives its working folder, open files and environment
+   from the record of the job and nothing else. Files are named relative to an open folder.
+   Logos needs this, and it also removes errors on Linux.
+4. **One place to wait.** End of a program, new data, changed folder, elapsed time: all arrive in one queue. It reports
+   completed operations, for example "these bytes have been read", as Logos and Windows do. On Linux and macOS the implementation reads after the system has reported that data are ready.
+5. **Abilities are asked for, not the name of the system.** `system_can(...)` answers, for example, whether access to files can be confined. A program has a simpler way
+   or an error message if the answer is no. An operation that is missing returns `unsupported` and never pretends success.
+6. **Every operation returns a status** with a code common to all systems and the original number for the message.
+
+## Operations
+
+About 40, chosen from the calls that fx, fo and fortweb make today.
+
+| Group | Operations |
+|---|---|
+| system | abilities, number of cores, memory, page size |
+| file | open, close, read at position, write at position, make permanent, state, change size, set permissions, map into memory, lock |
+| folder | open, list, create, remove, rename, publish without overwriting, read and create symbolic link, free space |
+| program | start, stop with all descendants, end and consumption |
+| waiting | create queue, add source, wait with time limit |
+| watching | changes in a folder |
+| memory | common memory of two programs |
+| network | connect, listen, accept, send, receive |
+| time and chance | date, steady clock, random bytes |
+| terminal | size, single keys |
+
+Starting a program takes one record:
+
+```fortran
+type :: job_t
+   type(string_t) :: program
+   type(string_t), allocatable :: arguments(:), environment(:)
+   type(folder_t) :: folder                      ! working folder of the program
+   type(access_t), allocatable :: access(:)      ! folder or file: read, write, execute
+   type(stream_t) :: input, output, error
+   type(limits_t) :: limits                      ! time, memory, cores, network yes or no
+   logical :: must_confine = .true.              ! error if the system cannot enforce access and limits
+end type
+```
+
+With `must_confine = .false.`, the result lists every restriction that was not enforced. If the caller ends, its jobs are stopped.
+The starter adds the files that the program needs to load.
+
+Logos enforces `access` and `limits` always. The other systems enforce what they can:
+
+| Ability | Linux | macOS | Windows | browser | Logos |
+|---|---|---|---|---|---|
+| files, clock, random | yes | yes | yes | in memory | yes |
+| start programs | yes | yes | yes | no | yes |
+| stop all descendants | with a control group or a process namespace, otherwise as macOS | process group, descendants that leave it are missed | yes, job object | no | yes |
+| wait for all sources at one place | `epoll` | `kqueue` | completion port | events | queue |
+| watch folders | `inotify` | file events | change notice | no | yes |
+| confine files | Landlock: opening, changing, executing. Metadata stay readable | to be examined, otherwise a virtual machine | to be examined | always | always |
+| block the network | network namespace or system call filter | to be examined | to be examined | no | always |
+| limit memory and cores | control groups, if the user may use them | partly | job object | no | always |
+| limit time | yes | yes | yes | no | always |
+| branch a running program | no | no | no | no | from step K6 |
+
+## macOS
+
+macOS is a full host for development and daily use, on Apple's processors only. Three differences concern the implementation:
+
+- **C library only.** macOS has no stable system calls, so its version declares functions of the C library with `bind(c)`. The Linux version does the same.
+- **Variable argument lists.** Apple's ARM processors receive the further arguments of `open`, `fcntl` and `ioctl` in memory instead of registers. A plain
+  Fortran declaration compiles, runs and passes a wrong value: a file requested with rights 600 was created with 440 (gfortran 16.2,
+  macOS 26.6). With unused arguments in between that fill the eight argument registers, the rights are 600. That is six
+  for `open`, as measured, likewise for `fcntl` and `ioctl`, and five for `openat`. Standard Fortran does not cover such calls. Where another function exists, it is used. The rest has a declaration
+  of its own for macOS and a test of the result with every compiler. Linux keeps the plain declaration.
+- **Records and constants** of the C library differ from Linux. Each system has its own file with them. A small C program in the tests
+  compares sizes, positions and values with the headers of the system. Later [fortcc](https://github.com/lazy-fortran/logos/blob/main/design/C.md) does this.
+
+Untrusted programs run on macOS in a virtual machine with the hypervisor of the system, later with Logos as its kernel.
+
+## Implementation
+
+```text
+src/system/system.f90              types, operations, status
+src/system/<system>/*.f90          one folder per system, same procedure names
+test/system/                       one set of tests for all
+```
+
+- No C source. Programs start through `posix_spawn` on Linux and macOS, tested from Fortran, and through `CreateProcessW` on Windows. `fork` from Fortran is not used, since only few functions are safe after it.
+- Confinement on Linux is set up by a small starter program that restricts itself and then becomes the requested program.
+- Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, `close_range` in the starter on Linux, a list of handles on Windows.
+- The error number is read directly after each call, through `__errno_location` on Linux and `__error` on macOS.
+- File events of macOS arrive through a callback and are forwarded to `kqueue`. Windows uses named pipes, because others cannot be waited for in the completion port.
+- With ffc on Linux and without a C library, the runtime library of ffc supplies the C functions listed here under the same names.
+- The present C in fx and fo contains many solved special cases for all three systems. Each moved operation takes its test along or gets one first.
+- `fortstd_sha256.c` uses special instructions of the processor and stays until ffc offers them. The portable Fortran path is then the reference.
+- A version number of the interface changes only when an operation changes its meaning.
