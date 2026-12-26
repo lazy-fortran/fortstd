@@ -16,7 +16,7 @@ module fortstd_system
     public :: OPEN_READ, OPEN_WRITE, OPEN_READ_WRITE
     public :: MUST_EXIST, CREATE_IF_MISSING, CREATE_OR_EMPTY, MUST_CREATE
     public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_START_PROGRAMS, &
-        CAN_MAP_FILES, CAN_USE_THREADS
+        CAN_MAP_FILES, CAN_USE_THREADS, CAN_SYNC_DISK
     public :: file_t, file_map_t, folder_t, file_info_t
 
     public :: system_can, system_cores, system_memory, system_memory_free, system_page_size, system_process_id, &
@@ -27,8 +27,8 @@ module fortstd_system
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
         file_set_permissions, file_set_modified, file_remove, file_is_program, file_is_own
     public :: folder_open, folder_close, folder_exists, folder_list, folder_create, folder_remove, &
-        folder_remove_tree, folder_sync, folder_free_space, folder_temporary, folder_create_temporary
-    public :: name_rename, name_resolve, link_create, link_read, program_find, program_own, program_open_own
+        folder_remove_tree, folder_sync, folder_free_space, folder_temporary, folder_create_temporary, disk_sync
+    public :: name_rename, name_resolve, name_key, link_create, link_read, program_find, program_own, program_open_own
     public :: time_now, time_steady, time_sleep
     public :: random_bytes, random_name
 
@@ -39,6 +39,10 @@ module fortstd_system
     interface file_is_own
         module procedure name_is_own, open_file_is_own
     end interface file_is_own
+
+    interface file_set_permissions
+        module procedure set_permissions_of_name, set_permissions_of_file
+    end interface file_set_permissions
 
     integer, parameter :: ORDINARY_FILE = int(o'666'), ORDINARY_FOLDER = int(o'777')
     integer(int64), parameter :: BLOCK = 65536
@@ -506,10 +510,10 @@ contains
         call file_open(file, temporary, OPEN_WRITE, status, MUST_CREATE, mode, at)
         if (.not. status%ok()) return
         call file_write_at(file, 0_int64, text, len(text, int64), status)
+        if (status%ok() .and. keeps) call file_set_permissions(file, info%permissions, status)
         if (status%ok() .and. syncs) call file_sync(file, status)
         call file_close(file, other)
         if (status%ok()) status = other
-        if (status%ok() .and. keeps) call file_set_permissions(temporary, info%permissions, status, at)
         if (status%ok()) call name_rename(temporary, whole, status, at, at)
         if (.not. status%ok()) then
             call file_remove(temporary, other, at)
@@ -619,12 +623,12 @@ contains
             n = n + got
         end do
         call file_close(source, other)
+        mode = info%permissions
+        if (present(permissions)) mode = permissions
+        if (status%ok()) call file_set_permissions(target, mode, status)
         if (status%ok() .and. syncs) call file_sync(target, status)
         call file_close(target, other)
         if (status%ok()) status = other
-        mode = info%permissions
-        if (present(permissions)) mode = permissions
-        if (status%ok()) call file_set_permissions(temporary, mode, status, to_at)
         if (status%ok()) call name_rename(temporary, to, status, to_at, to_at)
         if (.not. status%ok()) then
             call file_remove(temporary, other, to_at)
@@ -634,7 +638,7 @@ contains
         if (syncs) call sync_parent(to, status, to_at)
     end subroutine file_copy
 
-    subroutine file_set_permissions(name, permissions, status, at)
+    subroutine set_permissions_of_name(name, permissions, status, at)
         !! POSIX bits, for example int(o'644'). Windows keeps only whether anyone
         !! may write.
         character(*), intent(in) :: name
@@ -643,7 +647,15 @@ contains
         type(folder_t), intent(in), optional :: at
         if (.not. usable(name, 'set permissions of', status)) return
         call report(status, host_set_permissions(name, permissions, at), 'set permissions of', name)
-    end subroutine file_set_permissions
+    end subroutine set_permissions_of_name
+
+    subroutine set_permissions_of_file(file, permissions, status)
+        !! On Windows the file must be open for writing.
+        type(file_t), intent(in) :: file
+        integer, intent(in) :: permissions
+        type(status_t), intent(out) :: status
+        call report(status, host_set_handle_permissions(file%handle, permissions), 'set permissions')
+    end subroutine set_permissions_of_file
 
     subroutine file_set_modified(name, time, status, at)
         !! `time` as from `time_now`.
@@ -976,6 +988,21 @@ contains
         call folder_close(folder, closing)
     end subroutine folder_sync
 
+    subroutine disk_sync(name, status, at)
+        !! Makes everything permanent that was written so far to the disk of the
+        !! folder, by any program. For many files this is much faster than one
+        !! after another. STD_ERR_UNSUPPORTED without the ability CAN_SYNC_DISK.
+        character(*), intent(in) :: name
+        type(status_t), intent(out) :: status
+        type(folder_t), intent(in), optional :: at
+        type(folder_t) :: folder
+        type(status_t) :: closing
+        call folder_open(folder, name, status, at)
+        if (.not. status%ok()) return
+        call report(status, host_sync_disk(folder), 'make the disk permanent', name)
+        call folder_close(folder, closing)
+    end subroutine disk_sync
+
     subroutine folder_free_space(name, bytes, status, at, total)
         !! Bytes that this user can still write on the disk of the folder, and the
         !! size of that disk.
@@ -1032,6 +1059,19 @@ contains
         if (present(replace)) replaces = replace
         call report(status, host_rename(from, to, replaces, at, to_at), 'rename', from // ' to ' // to)
     end subroutine name_rename
+
+    subroutine name_key(name, key, status)
+        !! Two entries of one folder with equal keys are the same file on the
+        !! usual disks of this system, for example "a" and "A" on macOS and
+        !! Windows. `name` has no separators. STD_ERR_ARGUMENT if the system does
+        !! not take such a name.
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: key
+        type(status_t), intent(out) :: status
+        key = ''
+        if (.not. usable(name, 'compare', status)) return
+        call report(status, host_name_key(name, key), 'compare', name)
+    end subroutine name_key
 
     subroutine name_resolve(name, whole, status)
         !! The absolute name without symbolic links, "." and "..". The name "."

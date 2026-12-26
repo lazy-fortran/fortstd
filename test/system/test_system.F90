@@ -30,6 +30,8 @@ program test_system
         call test_whole_files()
         call test_folders()
         call test_names()
+        call test_same_names()
+        call test_open_permissions()
         call test_links()
         call test_ownership()
         call test_copies()
@@ -357,6 +359,25 @@ contains
         call test_assert(suite, .not. st%ok(), 'a full folder stays')
         call folder_sync('a', st, top)
         call test_assert(suite, st%ok(), 'make a folder permanent', message(st))
+        call disk_sync('a', st, top)
+        if (system_can(CAN_SYNC_DISK)) then
+            call test_assert(suite, st%ok(), 'make a disk permanent', message(st))
+        else
+            call test_assert_equal_int(suite, STD_ERR_UNSUPPORTED, st%code, 'this system cannot do that')
+        end if
+        call disk_sync('no such folder', st, top)
+        call test_assert_equal_int(suite, STD_ERR_NOT_FOUND, st%code, 'the disk of a missing folder')
+        call folder_create('from', st, top)
+        call file_write_all('from/x', 'x', st, top)
+        call folder_create('hollow', st, top)
+        call name_rename('from', 'hollow', st, top, top, replace=.false.)
+        call test_assert_equal_int(suite, STD_ERR_EXISTS, st%code, 'a folder replaces no empty one')
+        call name_rename('from', 'a', st, top, top, replace=.false.)
+        call test_assert_equal_int(suite, STD_ERR_EXISTS, st%code, 'a folder replaces no other')
+        call folder_remove('hollow', st, top)
+        call name_rename('from', 'hollow', st, top, top, replace=.false.)
+        call test_assert(suite, st%ok() .and. file_exists('hollow/x', top), 'rename a folder', message(st))
+        call folder_remove_tree('hollow', st, top)
         call folder_free_space('a', bytes, st, top, total)
         call test_assert(suite, st%ok() .and. bytes > 2_int64**20 .and. total > bytes, 'free space', message(st))
         if (system_can(CAN_SET_PERMISSIONS)) call file_set_permissions('a/b', int(o'500'), st, top)
@@ -365,6 +386,87 @@ contains
         call folder_remove_tree('a', st, top)
         call test_assert(suite, st%ok(), 'remove a tree that is not there', message(st))
     end subroutine test_folders
+
+    subroutine test_same_names()
+        !! The disk itself is asked: a second name is the first file, if it
+        !! cannot be created beside it.
+        character(*), parameter :: COMPOSED = 'caf' // achar(195) // achar(169), &
+            APART = 'cafe' // achar(204) // achar(129)
+        character(len=:), allocatable :: key, other
+        call folder_create('keys', st, top)
+        call compare('File', 'file')
+        call compare(COMPOSED, APART)
+        call compare('CAF' // achar(195) // achar(137), APART)
+        call compare('one', 'two')
+        if (system_name() == 'windows') then
+            call refused('nul.txt')
+            call refused('LPT1')
+            call refused('ends.')
+            call refused('a|b')
+            call name_key('lpt', key, st)
+            call test_assert(suite, st%ok(), 'no device', message(st))
+        end if
+        if (system_name() == 'macos') call refused('no' // achar(255) // 'text')
+        call refused('')
+        call name_key('stays', key, st)
+        call name_key('stays', other, st)
+        call test_assert_equal_str(suite, key, other, 'a key stays')
+    end subroutine test_same_names
+
+    subroutine compare(a, b)
+        character(*), intent(in) :: a, b
+        character(len=:), allocatable :: first, second
+        type(status_t) :: one, two, made
+        type(file_t) :: file
+        logical :: same
+        call file_write_all('keys/' // a, 'x', st, top)
+        call test_assert(suite, st%ok(), 'the first name', message(st))
+        call file_open(file, 'keys/' // b, OPEN_WRITE, made, MUST_CREATE, at=top)
+        same = made%code == STD_ERR_EXISTS
+        call test_assert(suite, same .or. made%ok(), 'the second name', message(made))
+        call file_close(file, st)
+        call folder_remove_tree('keys/' // a, st, top)
+        call folder_remove_tree('keys/' // b, st, top)
+        call name_key(a, first, one)
+        call name_key(b, second, two)
+        call test_assert(suite, one%ok() .and. two%ok(), 'keys of names', message(one))
+        call test_assert(suite, (first == second .and. len(first) == len(second)) .eqv. same, &
+            'equal keys mean one file: ' // a // ' and ' // b)
+    end subroutine compare
+
+    subroutine refused(name)
+        character(*), intent(in) :: name
+        character(len=:), allocatable :: key
+        call name_key(name, key, st)
+        call test_assert(suite, .not. st%ok(), 'no file can have the name ' // name)
+    end subroutine refused
+
+    subroutine test_open_permissions()
+        !! The open file is changed, also when its name leads elsewhere now.
+        type(file_t) :: file
+        type(file_info_t) :: info
+        call file_write_all('bait', 'b', st, top)
+        call file_open(file, 'held', OPEN_WRITE, st, MUST_CREATE, int(o'600'), top)
+        if (system_name() /= 'windows') then
+            call name_rename('held', 'moved', st, top, top)
+            call name_rename('bait', 'held', st, top, top)
+        end if
+        call file_set_permissions(file, int(o'444'), st)
+        call test_assert(suite, st%ok(), 'permissions of an open file', message(st))
+        call file_info(file, info, st)
+        call test_assert_equal_int(suite, 0, iand(info%permissions, int(o'222')), 'nobody may write it now')
+        if (system_name() /= 'windows') then
+            call file_info('held', info, st, top)
+            call test_assert(suite, iand(info%permissions, int(o'200')) /= 0, 'another file with its name is unchanged')
+        end if
+        call file_set_permissions(file, int(o'600'), st)
+        call file_info(file, info, st)
+        call test_assert(suite, iand(info%permissions, int(o'200')) /= 0, 'the owner may write it again')
+        call file_close(file, st)
+        call file_remove('held', st, top)
+        if (system_name() /= 'windows') call file_remove('moved', st, top)
+        if (system_name() == 'windows') call file_remove('bait', st, top)
+    end subroutine test_open_permissions
 
     subroutine test_names()
         character(len=:), allocatable :: text, whole

@@ -19,7 +19,8 @@ module fortstd_host_posix
         host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program, host_parent_id, host_process_identity, host_processor, host_catch_stop, &
-        host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, last_error
+        host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, last_error, &
+        host_set_handle_permissions, host_sync_disk, host_name_key
 
     ! set by the procedure that the system calls when this program shall stop
     integer(c_int), volatile, save :: stop_asked = 0
@@ -28,7 +29,7 @@ module fortstd_host_posix
     ! The addresses have 32 bits, whatever processor the compiler runs on.
     integer, parameter :: size_kind = c_int32_t, long_kind = c_int32_t
     integer(c_int), parameter :: EINTR = 27, EEXIST = 20, EINVAL = 28, EIO = 29, ENOENT = 44, &
-        ENOTDIR = 54, EPERM = 63, EACCES = 2, EROFS = 69, EBUSY = 10, ETXTBSY = 74
+        ENOTDIR = 54, EPERM = 63, EACCES = 2, EROFS = 69, EBUSY = 10, ETXTBSY = 74, ENOTEMPTY = 55
 #else
     integer, parameter :: size_kind = c_size_t, long_kind = c_long
     integer(c_int), parameter :: EINTR = 4, EEXIST = 17, EINVAL = 22, EIO = 5, ENOENT = 2, &
@@ -51,7 +52,7 @@ module fortstd_host_posix
     integer(c_int), parameter :: CLOCK_STEADY = 1
     integer(c_int), parameter :: SC_PAGE = 30, SC_CORES = 84, SC_PAGES = 85
     integer(c_int), parameter :: EAGAIN = 11, ENOSYS = 38, ENOTSUP = 95, &
-        ENAMETOOLONG = 36
+        ENAMETOOLONG = 36, ENOTEMPTY = 39
     integer, parameter :: NAME_LENGTH_AT = 16, TYPE_AT = 18, NAME_AT = 19
     integer(c_int), parameter :: STATX_BASIC = int(z'7FF')
 
@@ -81,7 +82,7 @@ module fortstd_host_posix
     integer(c_int), parameter :: CLOCK_STEADY = 6
     integer(c_int), parameter :: SC_PAGE = 29, SC_CORES = 58, SC_PAGES = 200
     integer(c_int), parameter :: EAGAIN = 35, ENOSYS = 78, ENOTSUP = 45, &
-        ENAMETOOLONG = 63
+        ENAMETOOLONG = 63, ENOTEMPTY = 66
     integer, parameter :: TYPE_AT = 20, NAME_AT = 21
 
     type, bind(C) :: stat_t
@@ -256,6 +257,12 @@ module fortstd_host_posix
             character(kind=c_char), intent(in) :: path(*)
             integer(c_int) :: rc
         end function c_fchmodat
+
+        function c_fchmod(fd, mode) bind(C, name='fchmod') result(rc)
+            import :: c_int
+            integer(c_int), value :: fd, mode
+            integer(c_int) :: rc
+        end function c_fchmod
 
         function c_utimensat(at, path, times, flags) bind(C, name='utimensat') result(rc)
             import :: c_int, c_char, timespec_t
@@ -456,7 +463,29 @@ module fortstd_host_posix
         end function c_share_blocks
 #endif
 
+#ifdef FORTSTD_LINUX
+        function c_syncfs(fd) bind(C, name='syncfs') result(rc)
+            import :: c_int
+            integer(c_int), value :: fd
+            integer(c_int) :: rc
+        end function c_syncfs
+#endif
+
 #ifdef FORTSTD_MACOS
+        function c_dlopen(path, mode) bind(C, name='dlopen') result(library)
+            import :: c_int, c_char, c_ptr
+            character(kind=c_char), intent(in) :: path(*)
+            integer(c_int), value :: mode
+            type(c_ptr) :: library
+        end function c_dlopen
+
+        function c_dlsym(library, name) bind(C, name='dlsym') result(address)
+            import :: c_char, c_ptr, c_funptr
+            type(c_ptr), value :: library
+            character(kind=c_char), intent(in) :: name(*)
+            type(c_funptr) :: address
+        end function c_dlsym
+
         function c_clone(from, at, path, flags) bind(C, name='fclonefileat') result(rc)
             import :: c_int, c_char
             integer(c_int), value :: from, at, flags
@@ -623,6 +652,15 @@ contains
         end do
     end function host_sync
 
+    integer(c_int) function host_sync_disk(folder) result(e)
+        type(folder_t), intent(in) :: folder
+#ifdef FORTSTD_LINUX
+        e = outcome(c_syncfs(int(folder%handle, c_int)))
+#else
+        e = ENOTSUP
+#endif
+    end function host_sync_disk
+
     integer(c_int) function host_resize(handle, size) result(e)
         integer(int64), intent(in) :: handle, size
         do
@@ -731,6 +769,12 @@ contains
         path = name // c_null_char
         e = outcome(c_fchmodat(start(at), path, int(permissions, c_int), 0_c_int))
     end function host_set_permissions
+
+    integer(c_int) function host_set_handle_permissions(handle, permissions) result(e)
+        integer(int64), intent(in) :: handle
+        integer, intent(in) :: permissions
+        e = outcome(c_fchmod(int(handle, c_int), int(permissions, c_int)))
+    end function host_set_handle_permissions
 
     integer(c_int) function host_set_modified(name, time, at) result(e)
         character(*), intent(in) :: name
@@ -865,9 +909,7 @@ contains
         logical, intent(in) :: replace
         type(folder_t), intent(in), optional :: at, to_at
         character(len=:), allocatable :: old, new
-#ifdef FORTSTD_WEB
         type(file_info_t) :: info
-#endif
         old = from // c_null_char
         new = to // c_null_char
         if (replace) then
@@ -882,8 +924,18 @@ contains
 #else
         e = outcome(c_rename_keep(start(at), old, start(to_at), new, RENAME_KEEP))
         if (e /= EINVAL .and. e /= ENOSYS .and. e /= ENOTSUP) return
-        ! file systems without this call, for example NFS: a second name fails if
-        ! the new one exists, then the old one goes
+        ! file systems without this call, for example NFS and BeeGFS
+        e = host_info(from, .false., info, at)
+        if (e /= 0) return
+        if (info%kind == KIND_FOLDER) then
+            ! only an empty folder that appears between these calls is replaced
+            e = EEXIST
+            if (host_info(to, .false., info, to_at) == 0) return
+            e = outcome(c_renameat(start(at), old, start(to_at), new))
+            if (e == ENOTEMPTY) e = EEXIST
+            return
+        end if
+        ! a second name fails if the new one exists, then the old one goes
         e = outcome(c_linkat(start(at), old, start(to_at), new, 0_c_int))
         if (e == 0) e = outcome(c_unlinkat(start(at), old, 0_c_int))
 #endif
@@ -1162,6 +1214,96 @@ contains
 #endif
     end function host_share
 
+    integer(c_int) function host_name_key(name, key) result(e)
+        !! macOS stores names in either Unicode form and finds them in both, and
+        !! with letters of either case.
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: key
+#ifdef FORTSTD_MACOS
+        integer(c_int), parameter :: RTLD_LAZY = 1
+        integer(c_int32_t), parameter :: UTF8 = int(z'08000100', c_int32_t)
+        integer(c_long), parameter :: FORM_D = 0, IGNORE_CASE = 1
+        abstract interface
+            function make_text(allocator, bytes, n, encoding, marked) bind(C) result(text)
+                import :: c_ptr, c_char, c_long, c_int32_t, c_signed_char
+                type(c_ptr), value :: allocator
+                character(kind=c_char), intent(in) :: bytes(*)
+                integer(c_long), value :: n
+                integer(c_int32_t), value :: encoding
+                integer(c_signed_char), value :: marked
+                type(c_ptr) :: text
+            end function make_text
+            function copy_text(allocator, longest, text) bind(C) result(copy)
+                import :: c_ptr, c_long
+                type(c_ptr), value :: allocator, text
+                integer(c_long), value :: longest
+                type(c_ptr) :: copy
+            end function copy_text
+            subroutine normalize_text(text, form) bind(C)
+                import :: c_ptr, c_long
+                type(c_ptr), value :: text
+                integer(c_long), value :: form
+            end subroutine normalize_text
+            subroutine fold_text(text, options, locale) bind(C)
+                import :: c_ptr, c_long
+                type(c_ptr), value :: text, locale
+                integer(c_long), value :: options
+            end subroutine fold_text
+            function bytes_of_text(text, bytes, n, encoding) bind(C) result(ok)
+                import :: c_ptr, c_char, c_long, c_int32_t, c_signed_char
+                type(c_ptr), value :: text
+                character(kind=c_char), intent(inout) :: bytes(*)
+                integer(c_long), value :: n
+                integer(c_int32_t), value :: encoding
+                integer(c_signed_char) :: ok
+            end function bytes_of_text
+            subroutine release(object) bind(C)
+                import :: c_ptr
+                type(c_ptr), value :: object
+            end subroutine release
+        end interface
+        procedure(make_text), pointer :: make
+        procedure(copy_text), pointer :: copy
+        procedure(normalize_text), pointer :: normalize
+        procedure(fold_text), pointer :: fold
+        procedure(bytes_of_text), pointer :: bytes_of
+        procedure(release), pointer :: free
+        type(c_ptr) :: library, raw, text
+        integer :: room
+        key = ''
+        e = ENOTSUP
+        library = c_dlopen('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' // c_null_char, RTLD_LAZY)
+        if (.not. c_associated(library)) return
+        call c_f_procpointer(c_dlsym(library, 'CFStringCreateWithBytes' // c_null_char), make)
+        call c_f_procpointer(c_dlsym(library, 'CFStringCreateMutableCopy' // c_null_char), copy)
+        call c_f_procpointer(c_dlsym(library, 'CFStringNormalize' // c_null_char), normalize)
+        call c_f_procpointer(c_dlsym(library, 'CFStringFold' // c_null_char), fold)
+        call c_f_procpointer(c_dlsym(library, 'CFStringGetCString' // c_null_char), bytes_of)
+        call c_f_procpointer(c_dlsym(library, 'CFRelease' // c_null_char), free)
+        if (.not. (associated(make) .and. associated(copy) .and. associated(normalize) .and. &
+            associated(fold) .and. associated(bytes_of) .and. associated(free))) return
+        e = EINVAL                      ! not UTF-8, which macOS refuses in names
+        raw = make(c_null_ptr, name, len(name, c_long), UTF8, 0_c_signed_char)
+        if (.not. c_associated(raw)) return
+        text = copy(c_null_ptr, 0_c_long, raw)
+        call free(raw)
+        if (.not. c_associated(text)) return
+        call normalize(text, FORM_D)
+        call fold(text, IGNORE_CASE, c_null_ptr)
+        room = 12 * len(name) + 1       ! more than any decomposition needs
+        deallocate (key)
+        allocate (character(len=room) :: key)
+        if (bytes_of(text, key, int(room, c_long), UTF8) /= 0) e = 0
+        call free(text)
+        room = index(key, c_null_char) - 1
+        if (e /= 0) room = 0
+        key = key(1:room)
+#else
+        key = name
+        e = 0
+#endif
+    end function host_name_key
+
     logical function host_is_own(name, info, alone, at) result(own)
         character(*), intent(in) :: name
         type(file_info_t), intent(in) :: info
@@ -1377,6 +1519,9 @@ contains
         host_can = any(ability == [CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_MAP_FILES])
 #ifndef FORTSTD_WEB
         host_can = host_can .or. ability == CAN_START_PROGRAMS
+#ifdef FORTSTD_LINUX
+        host_can = host_can .or. ability == CAN_SYNC_DISK
+#endif
 #ifndef FORTSTD_SERIAL
         host_can = host_can .or. ability == CAN_USE_THREADS
 #endif
