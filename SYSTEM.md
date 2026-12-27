@@ -143,7 +143,20 @@ Four rules hold on every system:
 `peak_memory` of the result is that of the largest process on Linux, macOS and Windows and that of the whole job on FortOS. After `program_usage` was asked while the
 program ran, it adds up its processes. On Linux it is otherwise at least that of the caller.
 
-Confinement adds `access` (folder or file: read, write, execute), `limits` (memory, cores, network) and `must_confine` to the record. With `must_confine = .true.`
+`root` is the first part of confinement, on Linux only so far. The program sees this folder as `/` and is user 0 in it. It finds `/dev/null`, `zero`, `full`, `random` and
+`urandom`, no other file, no other process and no network. All it started ends with it, and everything ends with the caller. `name` is what the program is told as its own
+name, `root_folder` its working folder:
+
+```fortran
+job%program = 'bin/sum'
+job%root = '/var/tmp/job-17'
+job%root_folder = 'work'
+```
+
+`system_can(CAN_CONFINE)` tries it once, since a computer can forbid it. The kernel is shared, so this does not protect against a program that attacks the kernel.
+The caller limits time, memory and output by asking `program_usage` and stopping the program.
+
+Later confinement adds `access` (folder or file: read, write, execute), `limits` (memory, cores, network) and `must_confine` to the record. With `must_confine = .true.`
 a start fails if the system cannot enforce them, otherwise the result lists every restriction that was not enforced.
 The starter adds the files that the program needs to load.
 
@@ -198,10 +211,12 @@ test/system/                       one set of tests for all
 - Names are UTF-8 on Windows too, also beyond 260 characters. The `open` statement of gfortran reaches only names in the code page of the system and up to 260 characters.
 - Procedures that threads may call return text through an argument. gfortran keeps the length of a function result of deferred length in static memory
   ([GCC bug 113797](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=113797)).
-- No C source. Programs start through `posix_spawn` on Linux and macOS, tested from Fortran, and through `CreateProcessW` on Windows. `fork` is used for the guard only, since few functions are safe after it.
+- No C source. Programs start through `posix_spawn` on Linux and macOS, tested from Fortran, and through `CreateProcessW` on Windows. `fork` is used for the guard and for `root` only, since few functions are safe after it.
 - The guard ends the programs of a caller that is gone, on Linux and macOS. It is a copy of the caller that starts with the first program, waits at a pipe that only the
   caller holds open, and never reads or writes by Fortran, since another thread may have held a lock of the Fortran library. Between the start of a program and its entry in the list of the guard are a few microseconds without this protection.
-- Confinement on Linux is set up by a small starter program that restricts itself and then becomes the requested program.
+- A program with `root` starts through two copies of the caller. The first one enters new namespaces for users, files, network, messages and processes, the second one is
+  process 1 in them. Linux ends all others with process 1. A program started by process 1 instead of being it can still end itself with a signal.
+- Restrictions by `access` are set up in the same way, by the copy that then becomes the requested program.
 - Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, a list of handles on Windows. On Linux fortstd marks its own files, and a file that
   foreign C code opened without the mark is passed on until the starter closes it.
 - The end of a program is a source for `poll` through `pidfd_open` on Linux and one `kqueue` for each program on macOS.

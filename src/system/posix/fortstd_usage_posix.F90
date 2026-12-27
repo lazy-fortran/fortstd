@@ -89,7 +89,7 @@ contains
 #ifdef FORTSTD_LINUX
         character(len=:), allocatable :: text
         type(status_t) :: status
-        integer :: first
+        integer :: first, k
         time = -1
         call file_read_all(process_file(pid, 'stat'), text, status)
         if (.not. status%ok()) return
@@ -98,10 +98,15 @@ contains
         if (first <= 2) return
         if (text(first:first) == 'D' .and. usage%blocked == 0) usage%blocked = pid
         time = number_after(text(first:), 11) * TICK
+        ! user, system, and both of the children that have ended
+        do k = 11, 14
+            usage%cpu_time = usage%cpu_time + number_after(text(first:), k) * TICK
+        end do
         call file_read_all(process_file(pid, 'status'), text, status)
         if (status%ok()) usage%peak_memory = usage%peak_memory + 1024 * number_of('VmHWM:')
         call file_read_all(process_file(pid, 'io'), text, status)
         if (status%ok()) usage%written = usage%written + number_of('write_bytes:', 'cancelled_')
+        if (status%ok()) usage%sent = usage%sent + number_of('wchar:')
 
     contains
 
@@ -130,6 +135,7 @@ contains
         ratio = 1
         if (c_time_base(ratio) /= 0) return
         time = int(real(values(3), kind(1d0)) * ratio(1) / ratio(2), int64)
+        usage%cpu_time = usage%cpu_time + time + int(real(values(4), kind(1d0)) * ratio(1) / ratio(2), int64)
         usage%written = usage%written + values(20)
         usage%peak_memory = usage%peak_memory + values(31)
 #endif

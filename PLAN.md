@@ -71,7 +71,8 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
 - [x] Watching folders as a source of the queue. Linux, macOS and Windows.
 - [x] Files mapped into memory, read and written from any variable, and loops in threads, for fortio.
 - [ ] Common memory of two programs.
-- [ ] Confinement and limits on Linux, starter program. Examination of macOS and Windows.
+- [x] Programs with a root of their own on Linux, without network and other processes.
+- [ ] Confinement to chosen files, limits through control groups. Examination of macOS and Windows.
 - [x] Connections over TCP, alone and in the queue. Linux, macOS and Windows.
 - [ ] Terminal, names of local connections, encryption.
 - [ ] Check in the shared CI that no other repository declares system functions or adds C for them, with a list of

@@ -9,6 +9,9 @@ module fortstd_system
     use fortstd_string, only: string_list_t
     use fortstd_system_types
     use fortstd_host
+#ifdef FORTSTD_LINUX
+    use fortstd_box_posix, only: box_possible
+#endif
     implicit none
     private
 
@@ -16,7 +19,7 @@ module fortstd_system
     public :: OPEN_READ, OPEN_WRITE, OPEN_READ_WRITE
     public :: MUST_EXIST, CREATE_IF_MISSING, CREATE_OR_EMPTY, MUST_CREATE
     public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_START_PROGRAMS, &
-        CAN_MAP_FILES, CAN_USE_THREADS, CAN_SYNC_DISK, CAN_USE_NETWORK
+        CAN_MAP_FILES, CAN_USE_THREADS, CAN_SYNC_DISK, CAN_USE_NETWORK, CAN_CONFINE
     public :: file_t, file_map_t, folder_t, file_info_t
 
     public :: system_can, system_cores, system_memory, system_memory_free, system_page_size, system_process_id, &
@@ -56,6 +59,9 @@ contains
         !! Whether this system offers one of the abilities CAN_...
         integer, intent(in) :: ability
         system_can = host_can(ability)
+#ifdef FORTSTD_LINUX
+        if (ability == CAN_CONFINE) system_can = box_possible()
+#endif
     end function system_can
 
     pure function system_name() result(name)
