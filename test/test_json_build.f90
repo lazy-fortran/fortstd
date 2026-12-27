@@ -1,8 +1,7 @@
 program test_json_build
     use fortstd_test, only: test_suite_t, test_suite_init, &
         test_suite_summary, test_suite_exit, &
-        test_assert, test_assert_equal_str, &
-        test_assert_equal_int
+        test_assert, test_assert_equal_str
     use fortstd_json_build, only: json_builder_t, json_new, json_object_start, &
         json_object_end, json_array_start, json_array_end, &
         json_key, json_value_string, json_value_int, &

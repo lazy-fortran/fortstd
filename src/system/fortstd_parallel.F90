@@ -6,7 +6,7 @@ module fortstd_parallel
     !! `call parallel_do(step, n, threads, context)`
     !!
     !! `call background_start(background, work, context)`
-    use iso_c_binding, only: c_int, c_ptr, c_null_ptr, c_loc, c_funloc, c_f_pointer
+    use iso_c_binding, only: c_ptr, c_null_ptr, c_loc, c_funloc, c_f_pointer
     use iso_fortran_env, only: int64
     use fortstd_status, only: status_t, status_fail, STD_ERR_UNSUPPORTED
     use fortstd_system, only: system_can, system_cores, CAN_USE_THREADS

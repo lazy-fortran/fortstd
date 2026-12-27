@@ -8,7 +8,6 @@ program test_json_parse
         json_parser_init_strict, &
         json_parser_next, json_parser_reset, &
         json_extract_string, json_extract_int, &
-        json_extract_bool, &
         JSON_OBJECT_START, JSON_OBJECT_END, &
         JSON_ARRAY_START, JSON_ARRAY_END, &
         JSON_KEY, JSON_STRING, JSON_INTEGER, JSON_REAL, &

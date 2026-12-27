@@ -4,7 +4,7 @@ program test_fortstd
     !! little- and big-endian fields, the builder against plain concatenation,
     !! hash maps and the stable sort against linear references on random data,
     !! and the committed expansions in src/gen against the templates.
-    use iso_fortran_env, only: int8, int32, int64, real64
+    use iso_fortran_env, only: int8, int64, real64
     use fortstd
     use fortplate, only: fortplate_run
     use fortplate_source, only: line_t
