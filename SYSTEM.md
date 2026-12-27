@@ -121,6 +121,8 @@ call datagrams_send(port, question, '224.0.0.251', 5353, status)
 call datagrams_receive(port, answer, host, number, status, limit)
 ```
 
+With `group='224.0.0.251'` the port also receives what is sent to this address of many computers, and shares its number with other programs.
+
 The interface does not encrypt, as no system offers that in a common way. The planned library `fortcrypt` will supply TLS above these connections. Until
 then programs fetch from `https` addresses with `curl`.
 

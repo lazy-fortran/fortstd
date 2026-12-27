@@ -20,7 +20,8 @@ module fortstd_network_windows
 
     integer, parameter :: DW = c_int32_t, HND = c_intptr_t
     integer(HND), parameter :: INVALID = -1
-    integer(c_int), parameter :: AF_INET6 = 23, SOCK_STREAM = 1, SOCK_DGRAM = 2, AS_NUMBERS = 10, AI_PASSIVE = 1, SD_SEND = 1, BACKLOG = 128, &
+    integer(c_int), parameter :: AF_INET6 = 23, SOCK_STREAM = 1, SOCK_DGRAM = 2, AF_INET = 2, IPPROTO_IP = 0, IP_ADD_MEMBERSHIP = 12, &
+        SO_REUSEADDR = 4, AS_NUMBERS = 10, AI_PASSIVE = 1, SD_SEND = 1, BACKLOG = 128, &
         SOL_SOCKET = 65535, SO_EXCLUSIVEADDRUSE = -5, SO_ERROR = 4103, SO_UPDATE_ACCEPT_CONTEXT = 28683, &
         IPPROTO_IPV6 = 41, IPV6_V6ONLY = 27, IPPROTO_TCP = 6, TCP_NODELAY = 1, AF_UNIX = 1
     integer(c_int), parameter :: WOULD_BLOCK = 10035, RESET = 10054, REFUSED = 10061, IO_PENDING = 997, OLD_SYSTEM = 127
@@ -523,8 +524,8 @@ contains
         end do
     end function net_receive
 
-    integer(c_int) function net_open_datagrams(address, port, handle, actual_port, family) result(e)
-        character(*), intent(in) :: address
+    integer(c_int) function net_open_datagrams(address, group, port, handle, actual_port, family) result(e)
+        character(*), intent(in) :: address, group
         integer, intent(in) :: port
         integer(int64), intent(inout) :: handle
         integer, intent(inout) :: actual_port, family
@@ -539,14 +540,16 @@ contains
         call c_f_pointer(list, item)
         e = make_socket(item%family, s, SOCK_DGRAM)
         if (e == 0) then
-            ! otherwise another program could take the port over
+            ! without a group another program must not take the port over
             on = 1
-            ignored = s_set_option(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, c_loc(on), 4_c_int)
+            ignored = s_set_option(s, SOL_SOCKET, merge(SO_REUSEADDR, SO_EXCLUSIVEADDRUSE, len(group) > 0), &
+                c_loc(on), 4_c_int)
             if (s_bind(s, item%address, int(item%length, c_int)) /= 0) then
                 e = s_error()
             else
                 e = own_address(s, own)
             end if
+            if (e == 0 .and. len(group) > 0) e = join(s, group)
             if (e == 0) then
                 handle = s
                 actual_port = 256 * iand(int(own(3)), 255) + iand(int(own(4)), 255)
@@ -557,6 +560,23 @@ contains
         end if
         call s_freeaddrinfo(list)
     end function net_open_datagrams
+
+    integer(c_int) function join(s, group) result(e)
+        integer(HND), intent(in) :: s
+        character(*), intent(in) :: group
+        type(addrinfo_t), pointer :: item
+        type(c_ptr) :: list
+        integer(c_int8_t), pointer :: address(:)
+        integer(c_int8_t), target :: request(8)
+        e = find(group, 0, addrinfo_t(family=AF_INET, kind=SOCK_DGRAM), list)
+        if (e /= 0) return
+        call c_f_pointer(list, item)
+        call c_f_pointer(item%address, address, [8])
+        request = 0                 ! the network of the usual route
+        request(:4) = address(5:)
+        if (s_set_option(s, IPPROTO_IP, IP_ADD_MEMBERSHIP, c_loc(request), 8_c_int) /= 0) e = s_error()
+        call s_freeaddrinfo(list)
+    end function join
 
     integer(c_int) function net_send_to(handle, family, host, port, text, deadline) result(e)
         integer(int64), intent(in) :: handle, deadline

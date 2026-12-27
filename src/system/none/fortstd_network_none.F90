@@ -71,8 +71,8 @@ contains
         e = MISSING
     end function net_receive
 
-    integer(c_int) function net_open_datagrams(address, port, handle, actual_port, family) result(e)
-        character(*), intent(in) :: address
+    integer(c_int) function net_open_datagrams(address, group, port, handle, actual_port, family) result(e)
+        character(*), intent(in) :: address, group
         integer, intent(in) :: port
         integer(int64), intent(inout) :: handle
         integer, intent(inout) :: actual_port, family

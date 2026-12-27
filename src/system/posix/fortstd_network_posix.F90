@@ -21,18 +21,20 @@ module fortstd_network_posix
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
     public :: net_open_datagrams, net_send_to, net_receive_from
 
-    integer(c_int), parameter :: SOCK_STREAM = 1, SOCK_DGRAM = 2, AI_PASSIVE = 1, SHUT_WR = 1, IPPROTO_IPV6 = 41, &
+    integer(c_int), parameter :: SOCK_STREAM = 1, SOCK_DGRAM = 2, AF_INET = 2, IPPROTO_IP = 0, AI_PASSIVE = 1, SHUT_WR = 1, IPPROTO_IPV6 = 41, &
         IPPROTO_TCP = 6, TCP_NODELAY = 1, BACKLOG = 128, EINTR = 4, AF_UNIX = 1, ENOENT = 2
 #ifdef FORTSTD_LINUX
     integer(c_int), parameter :: AF_INET6 = 10, SOL_SOCKET = 1, SO_REUSEADDR = 2, SO_ERROR = 4, &
         IPV6_V6ONLY = 26, EAGAIN = 11, EINPROGRESS = 115, ECONNABORTED = 103, MSG_NOSIGNAL = 16384, ECONNREFUSED = 111, &
-        SOCK_CLOEXEC = int(o'2000000'), AS_NUMBERS = 3
+        SOCK_CLOEXEC = int(o'2000000'), AS_NUMBERS = 3, &
+        SO_REUSEPORT = 15, IP_ADD_MEMBERSHIP = 35
 #endif
 #ifdef FORTSTD_MACOS
     ! A broken connection raises no signal because of SO_NOSIGPIPE.
     integer(c_int), parameter :: AF_INET6 = 30, SOL_SOCKET = 65535, SO_REUSEADDR = 4, SO_ERROR = 4103, &
         IPV6_V6ONLY = 27, EAGAIN = 35, EINPROGRESS = 36, ECONNABORTED = 53, MSG_NOSIGNAL = 0, ECONNREFUSED = 61, &
-        SO_NOSIGPIPE = 4130, SOCK_CLOEXEC = 0, AS_NUMBERS = 10
+        SO_NOSIGPIPE = 4130, SOCK_CLOEXEC = 0, AS_NUMBERS = 10, &
+        SO_REUSEPORT = 512, IP_ADD_MEMBERSHIP = 12
 #endif
 
     type, bind(C) :: addrinfo_t
@@ -117,6 +119,13 @@ module fortstd_network_posix
             integer(c_int), intent(in) :: value
             integer(c_int) :: rc
         end function c_set_option
+
+        function c_set_record(fd, level, name, record, length) bind(C, name='setsockopt') result(rc)
+            import :: c_int, c_ptr
+            integer(c_int), value :: fd, level, name, length
+            type(c_ptr), value :: record
+            integer(c_int) :: rc
+        end function c_set_record
 
         function c_get_option(fd, level, name, value, length) bind(C, name='getsockopt') result(rc)
             import :: c_int
@@ -412,19 +421,25 @@ contains
         end do
     end function net_receive
 
-    integer(c_int) function net_open_datagrams(address, port, handle, actual_port, family) result(e)
-        character(*), intent(in) :: address
+    integer(c_int) function net_open_datagrams(address, group, port, handle, actual_port, family) result(e)
+        character(*), intent(in) :: address, group
         integer, intent(in) :: port
         integer(int64), intent(inout) :: handle
         integer, intent(inout) :: actual_port, family
         type(addrinfo_t), pointer :: item
         type(c_ptr) :: list
         integer(c_int8_t) :: own(128)
-        integer(c_int) :: fd, length
+        integer(c_int) :: fd, length, ignored
         e = find(address, port, addrinfo_t(flags=AI_PASSIVE, kind=SOCK_DGRAM), list)
         if (e /= 0) return
         call c_f_pointer(list, item)
         e = make_socket(item, fd)
+        if (e == 0 .and. len(group) > 0) then
+            ignored = c_set_option(fd, SOL_SOCKET, SO_REUSEADDR, 1_c_int, 4_c_int)
+            ignored = c_set_option(fd, SOL_SOCKET, SO_REUSEPORT, 1_c_int, 4_c_int)
+            e = join(fd, group)
+            if (e /= 0) call close_fd(fd)
+        end if
         if (e == 0) then
             length = size(own)
             if (c_bind(fd, item%address, item%length) /= 0) then
@@ -442,6 +457,23 @@ contains
         end if
         call c_freeaddrinfo(list)
     end function net_open_datagrams
+
+    integer(c_int) function join(fd, group) result(e)
+        integer(c_int), intent(in) :: fd
+        character(*), intent(in) :: group
+        type(addrinfo_t), pointer :: item
+        type(c_ptr) :: list
+        integer(c_int8_t), pointer :: address(:)
+        integer(c_int8_t), target :: request(8)
+        e = find(group, 0, addrinfo_t(family=AF_INET, kind=SOCK_DGRAM), list)
+        if (e /= 0) return
+        call c_f_pointer(list, item)
+        call c_f_pointer(item%address, address, [8])
+        request = 0                 ! the network of the usual route
+        request(:4) = address(5:)
+        if (c_set_record(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, c_loc(request), 8_c_int) /= 0) e = last_error()
+        call c_freeaddrinfo(list)
+    end function join
 
     integer(c_int) function net_send_to(handle, family, host, port, text, deadline) result(e)
         integer(int64), intent(in) :: handle, deadline

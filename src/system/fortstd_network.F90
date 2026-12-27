@@ -188,26 +188,29 @@ contains
         listener = listener_t()
     end subroutine close_listener
 
-    subroutine datagrams_open(datagrams, status, port, address)
+    subroutine datagrams_open(datagrams, status, port, address, group)
         !! Without `port` the system chooses one, which is then in
         !! `datagrams%port`. Only programs on this computer can be reached,
         !! unless `address` is one of its addresses in the network, or 0.0.0.0
-        !! for all IPv4 addresses, or :: for all IPv6 addresses.
+        !! for all IPv4 addresses, or :: for all IPv6 addresses. With `group`,
+        !! such as 224.0.0.251, what others send to this IPv4 address of many
+        !! computers arrives too, and several programs can have the port, so
+        !! what is sent to one of them alone may reach another.
         type(datagrams_t), intent(out) :: datagrams
         type(status_t), intent(out) :: status
         integer, intent(in), optional :: port
-        character(*), intent(in), optional :: address
+        character(*), intent(in), optional :: address, group
+        character(len=:), allocatable :: own, joined
         integer :: wanted
+        own = '127.0.0.1'
+        if (present(address)) own = address
+        joined = ''
+        if (present(group)) joined = group
         wanted = 0
         if (present(port)) wanted = port
         if (.not. possible(wanted, 0, 'open', status)) return
-        if (present(address)) then
-            call conclude(net_open_datagrams(address, wanted, datagrams%handle, datagrams%port, datagrams%family), &
-                'open', status)
-        else
-            call conclude(net_open_datagrams('127.0.0.1', wanted, datagrams%handle, datagrams%port, datagrams%family), &
-                'open', status)
-        end if
+        call conclude(net_open_datagrams(own, joined, wanted, datagrams%handle, datagrams%port, datagrams%family), &
+            'open', status)
     end subroutine datagrams_open
 
     subroutine datagrams_send(datagrams, text, host, port, status, limit)
