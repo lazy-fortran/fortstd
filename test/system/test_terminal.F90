@@ -30,6 +30,7 @@ program test_terminal
         case ('leave'); call leave_open()
         case ('line'); call read_line()
         case ('none'); call find_none()
+        case ('wait'); call wait_for_line()
         end select
         stop
     end if
@@ -38,6 +39,7 @@ program test_terminal
     call conversation('read')
     call conversation('queue')
     call mode_returns()
+    call hang_up()
     call failures()
     call test_suite_summary(suite)
     call test_suite_exit(suite)
@@ -63,6 +65,8 @@ contains
             call terminal_read(terminal, text, resized, status, limit=SECOND / 10)
         end do
         if (status%code /= STD_ERR_BUSY) error stop 5
+        ! all moves and buttons of the mouse, as numbers
+        call terminal_write(terminal, ESCAPE // '[?1003h' // ESCAPE // '[?1006h', status)
         call tell_size(terminal, 'ready')
         if (with_queue) then
             call queue_open(queue, status)
@@ -149,6 +153,13 @@ contains
         error stop 2
     end subroutine find_none
 
+    subroutine wait_for_line()
+        character(len=80) :: line
+        write (*, '(a)') 'waiting;'
+        flush (6)
+        read (*, '(a)') line
+    end subroutine wait_for_line
+
     ! outside of it
 
     subroutine own_job(job, word)
@@ -233,6 +244,8 @@ contains
         call expect('195,188,', word // ': a letter beyond ASCII arrives as UTF-8')
         call type_keys(ESCAPE // '[A')
         call expect('27,91,65,', word // ': an arrow key is an escape sequence')
+        call type_keys(ESCAPE // '[<0;5;7M')
+        call expect('27,91,60,48,59,53,59,55,77,', word // ': a press of the mouse arrives')
         call program_resize(run, terminal_size_t(columns=101, rows=42), status)
         call good(word // ': the terminal gets another size')
         call expect('changed 101x42;', word // ': the program notices it')
@@ -247,6 +260,21 @@ contains
         call expect('line=hallo;', 'line: the next program reads lines as before')
         call finish(0, 'line')
     end subroutine mode_returns
+
+    subroutine hang_up()
+        type(program_result_t) :: result
+        call begin('wait')
+        call expect('waiting;', 'wait: the program reads')
+        call program_stop(run, status, politely=.true.)
+        call program_result(run, result, status, wait=.true.)
+#ifdef FORTSTD_WINDOWS
+        call test_assert(suite, result%stopped, 'wait: the program is stopped')
+#else
+        call test_assert(suite, result%exit_code == 129, 'wait: the program is told that its terminal closes')
+#endif
+        call queue_close(queue, status)
+        call program_close(run, status)
+    end subroutine hang_up
 
     subroutine failures()
         type(terminal_t) :: terminal
