@@ -34,7 +34,7 @@ module fortstd_program_posix
 
     integer, parameter :: READ_END = 1, WRITE_END = 2
     integer(c_int), parameter :: EPERM = 1, ESRCH = 3, EINTR = 4, EIO = 5, ECHILD = 10, EINVAL = 22, EPIPE = 32
-    integer(c_int), parameter :: SIGKILL = 9, SIGPIPE = 13, SIGTERM = 15
+    integer(c_int), parameter :: SIGHUP = 1, SIGKILL = 9, SIGPIPE = 13, SIGTERM = 15
     integer(c_int), parameter :: O_RDWR = 2
     integer(c_int), parameter :: SEEK_START = 0
     integer(c_int), parameter :: P_PID = 1, WNOHANG = 1, WEXITED = 4
@@ -810,7 +810,7 @@ contains
         type(program_t), intent(inout) :: run
         logical, intent(in) :: politely
         integer(c_int), allocatable :: family(:)
-        integer(c_int) :: pid
+        integer(c_int) :: pid, number
         pid = int(run%handle, c_int)
         e = 0
         if (run%report /= NO_HANDLE) then
@@ -822,7 +822,10 @@ contains
         end if
         if (.not. politely .and. .not. run%leave_descendants) call family_kill(pid, family)
         if (run%group /= NO_HANDLE) pid = -pid
-        if (c_kill(pid, merge(SIGTERM, SIGKILL, politely)) /= 0) e = last_error()
+        number = SIGKILL
+        ! a shell ignores SIGTERM and ends with its terminal
+        if (politely) number = merge(SIGHUP, SIGTERM, run%terminal /= NO_HANDLE)
+        if (c_kill(pid, number) /= 0) e = last_error()
         ! macOS refuses a group that has only ended members
         if (e == ESRCH .or. e == EPERM) e = 0
     end function jobs_stop

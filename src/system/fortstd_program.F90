@@ -230,7 +230,8 @@ contains
 
     subroutine program_stop(run, status, politely)
         !! Stops the program with its descendants at once, or `politely` with a
-        !! request that it may refuse. Windows knows no such request and stops
+        !! request that it may refuse. In a new terminal the request says that
+        !! the terminal closes, which shells obey. Windows knows no such request and stops
         !! at once. The end arrives as usual, see `queue_program`.
         type(program_t), intent(inout) :: run
         type(status_t), intent(out) :: status
