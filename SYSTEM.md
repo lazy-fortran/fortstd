@@ -3,7 +3,7 @@
 All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
 macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). The module `fortstd_system` contains
 files, folders, clock, random bytes and the search for programs on Linux, macOS, Windows and in the browser. `fortstd_program` starts programs and waits for them, their
-pipes and changed folders on Linux, macOS and Windows. The other groups are design. The order of work is step D5 of
+pipes and changed folders on Linux, macOS and Windows, `fortstd_network` connects programs over TCP on the same three. The other groups are design. The order of work is step D5 of
 [PLAN.md](PLAN.md).
 
 ```text
@@ -50,7 +50,7 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
-| network | connect, listen, accept, send, receive |
+| network | connect, listen, accept, send, receive, finish sending, close. In the queue: new connection, receive, send. Planned: names of local connections, encryption |
 | time and chance | date, steady clock, random bytes |
 | terminal | size, single keys |
 
@@ -94,6 +94,25 @@ On FortOS a start with `leave_descendants` fails without the right for it.
 `process_identity` tells whether a number noted earlier still means the same process, since systems reuse numbers. `system_catch_stop` turns the first polite request
 to stop into a question that the program answers in its own time. The second one ends it.
 
+`fortstd_network` has connections. Every operation that waits takes a limit in nanoseconds and returns `STD_ERR_BUSY` after it:
+
+```fortran
+call network_listen(listener, 0, status)               ! a free port, for this computer only
+call network_connect(connection, 'localhost', listener%port, status, limit)
+call network_send(connection, text, status, limit)
+call network_receive(connection, text, status, limit)  ! empty: the other side has finished
+```
+
+A server gives its listener and its connections to the queue, together with its programs:
+
+```fortran
+call queue_accept(queue, listener, NEW, status)        ! EVENT_CONNECTED with event%connection
+call queue_read(queue, connection, tag, status)        ! EVENT_DATA, at the end EVENT_CLOSED
+call queue_write(queue, connection, text, tag, status) ! EVENT_WRITTEN
+```
+
+On Windows a connection stays with the first queue it was given to.
+
 `fortstd_parallel` runs a loop in threads that start with it and end with it:
 
 ```fortran
@@ -136,6 +155,7 @@ FortOS enforces `access` and `limits` always. The other systems enforce what the
 | start programs | yes | yes | yes | no | yes |
 | stop all descendants | process group and tree of processes. A descendant that leaves both is missed until control groups are used | process group and tree of processes | yes, job object | no | yes |
 | wait for all sources at one place | `poll` | `poll` | completion port | events | queue |
+| connections | yes | yes | yes | no | yes |
 | watch folders | `inotify` | file events | change notice | no | yes |
 | confine files | Landlock: opening, changing, executing. Metadata stay readable | `sandbox-exec`, which Apple marks as deprecated, otherwise a virtual machine | to be examined | always | always |
 | block the network | network namespace or system call filter | `sandbox-exec` | to be examined | no | always |

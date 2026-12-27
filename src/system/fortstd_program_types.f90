@@ -6,6 +6,7 @@ module fortstd_program_types
     use fortstd_status, only: status_t
     use fortstd_string, only: string_list_t
     use fortstd_system_types, only: file_t, folder_t, NO_HANDLE
+    use fortstd_network_types, only: connection_t
     implicit none
     private
 
@@ -15,7 +16,7 @@ module fortstd_program_types
 
     integer, parameter, public :: EVENT_NONE = 0, EVENT_DATA = 1, EVENT_CLOSED = 2, &
         EVENT_WRITTEN = 3, EVENT_ENDED = 4, EVENT_WOKEN = 5, EVENT_CHANGED = 6, EVENT_REMOVED = 7, &
-        EVENT_RESCAN = 8
+        EVENT_RESCAN = 8, EVENT_CONNECTED = 9
 
     type, public :: stream_t
         integer :: kind = STREAM_NOTHING
@@ -76,17 +77,19 @@ module fortstd_program_types
         integer :: tag = 0                      ! as given with the source
         character(len=:), allocatable :: text   ! bytes of EVENT_DATA, name of what changed
         integer :: entry = 0                    ! KIND_... of what changed, 0 if the system does not say
-        type(status_t) :: status                ! why a stream closed early
+        type(connection_t) :: connection        ! of EVENT_CONNECTED
+        type(status_t) :: status                ! why a stream closed early or nobody was connected
     end type event_t
 
     integer, parameter, public :: SOURCE_READ = 1, SOURCE_WRITE = 2, SOURCE_PROGRAM = 3, &
-        SOURCE_FOLDER = 4
+        SOURCE_FOLDER = 4, SOURCE_ACCEPT = 5
 
     type, public :: source_t
         integer :: kind = 0, tag = 0
         integer(int64) :: handle = NO_HANDLE
         character(len=:), allocatable :: text   ! still to be written, or half an event
         integer(int64) :: done = 0
+        logical :: network = .false.            ! a connection, not a pipe
         type(c_ptr) :: operation = c_null_ptr   ! running operation of the system
         integer(int64) :: folder = NO_HANDLE    ! that is watched
         character(len=:), allocatable :: root   ! and its path

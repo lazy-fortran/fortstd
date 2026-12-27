@@ -1,0 +1,384 @@
+module fortstd_network_posix
+#ifndef FORTSTD_WINDOWS
+#ifndef FORTSTD_WEB
+#ifdef FORTSTD_POSIX
+    !! Connections on Linux and macOS through their C library. Each function
+    !! returns 0, the error number of the system or one of NET_... No socket
+    !! makes its caller wait: `poll` does, up to the deadline.
+    use iso_c_binding
+    use iso_fortran_env, only: int64
+    use fortstd_host_posix, only: net_close => host_close, last_error
+    use fortstd_network_types
+    use fortstd_pipe_posix, only: close_fd, keep_from_waiting, keep_private, pollfd_t, c_poll, &
+        milliseconds, POLLIN, POLLOUT
+    use fortstd_system, only: time_steady
+    use fortstd_system_types, only: NO_HANDLE
+    implicit none
+    private
+
+    public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
+
+    integer(c_int), parameter :: SOCK_STREAM = 1, AI_PASSIVE = 1, SHUT_WR = 1, IPPROTO_IPV6 = 41, &
+        IPPROTO_TCP = 6, TCP_NODELAY = 1, BACKLOG = 128, EINTR = 4
+#ifdef FORTSTD_LINUX
+    integer(c_int), parameter :: AF_INET6 = 10, SOL_SOCKET = 1, SO_REUSEADDR = 2, SO_ERROR = 4, &
+        IPV6_V6ONLY = 26, EAGAIN = 11, EINPROGRESS = 115, ECONNABORTED = 103, MSG_NOSIGNAL = 16384, &
+        SOCK_CLOEXEC = int(o'2000000')
+#endif
+#ifdef FORTSTD_MACOS
+    ! A broken connection raises no signal because of SO_NOSIGPIPE.
+    integer(c_int), parameter :: AF_INET6 = 30, SOL_SOCKET = 65535, SO_REUSEADDR = 4, SO_ERROR = 4103, &
+        IPV6_V6ONLY = 27, EAGAIN = 35, EINPROGRESS = 36, ECONNABORTED = 53, MSG_NOSIGNAL = 0, &
+        SO_NOSIGPIPE = 4130, SOCK_CLOEXEC = 0
+#endif
+
+    type, bind(C) :: addrinfo_t
+        integer(c_int) :: flags = 0, family = 0, kind = SOCK_STREAM, protocol = 0, length = 0
+#ifdef FORTSTD_LINUX
+        type(c_ptr) :: address = c_null_ptr, name = c_null_ptr
+#endif
+#ifdef FORTSTD_MACOS
+        type(c_ptr) :: name = c_null_ptr, address = c_null_ptr
+#endif
+        type(c_ptr) :: next = c_null_ptr
+    end type addrinfo_t
+
+    interface
+        function c_getaddrinfo(host, service, hints, list) bind(C, name='getaddrinfo') result(rc)
+            import :: c_int, c_char, c_ptr, addrinfo_t
+            character(kind=c_char), intent(in) :: host(*), service(*)
+            type(addrinfo_t), intent(in) :: hints
+            type(c_ptr), intent(out) :: list
+            integer(c_int) :: rc
+        end function c_getaddrinfo
+
+        subroutine c_freeaddrinfo(list) bind(C, name='freeaddrinfo')
+            import :: c_ptr
+            type(c_ptr), value :: list
+        end subroutine c_freeaddrinfo
+
+        function c_socket(family, kind, protocol) bind(C, name='socket') result(fd)
+            import :: c_int
+            integer(c_int), value :: family, kind, protocol
+            integer(c_int) :: fd
+        end function c_socket
+
+        function c_connect(fd, address, length) bind(C, name='connect') result(rc)
+            import :: c_int, c_ptr
+            integer(c_int), value :: fd, length
+            type(c_ptr), value :: address
+            integer(c_int) :: rc
+        end function c_connect
+
+        function c_bind(fd, address, length) bind(C, name='bind') result(rc)
+            import :: c_int, c_ptr
+            integer(c_int), value :: fd, length
+            type(c_ptr), value :: address
+            integer(c_int) :: rc
+        end function c_bind
+
+        function c_listen(fd, backlog) bind(C, name='listen') result(rc)
+            import :: c_int
+            integer(c_int), value :: fd, backlog
+            integer(c_int) :: rc
+        end function c_listen
+
+#ifdef FORTSTD_LINUX
+        function c_accept(fd, address, length, flags) bind(C, name='accept4') result(accepted)
+            import :: c_int, c_ptr
+            integer(c_int), value :: fd, flags
+            type(c_ptr), value :: address, length
+            integer(c_int) :: accepted
+        end function c_accept
+#endif
+#ifdef FORTSTD_MACOS
+        function c_accept_plain(fd, address, length) bind(C, name='accept') result(accepted)
+            import :: c_int, c_ptr
+            integer(c_int), value :: fd
+            type(c_ptr), value :: address, length
+            integer(c_int) :: accepted
+        end function c_accept_plain
+#endif
+
+        function c_own_address(fd, address, length) bind(C, name='getsockname') result(rc)
+            import :: c_int, c_int8_t
+            integer(c_int), value :: fd
+            integer(c_int8_t), intent(out) :: address(*)
+            integer(c_int), intent(inout) :: length
+            integer(c_int) :: rc
+        end function c_own_address
+
+        function c_set_option(fd, level, name, value, length) bind(C, name='setsockopt') result(rc)
+            import :: c_int
+            integer(c_int), value :: fd, level, name, length
+            integer(c_int), intent(in) :: value
+            integer(c_int) :: rc
+        end function c_set_option
+
+        function c_get_option(fd, level, name, value, length) bind(C, name='getsockopt') result(rc)
+            import :: c_int
+            integer(c_int), value :: fd, level, name
+            integer(c_int), intent(inout) :: value, length
+            integer(c_int) :: rc
+        end function c_get_option
+
+        function c_send(fd, buffer, n, flags) bind(C, name='send') result(done)
+            import :: c_int, c_char, c_size_t
+            integer(c_int), value :: fd, flags
+            character(kind=c_char), intent(in) :: buffer(*)
+            integer(c_size_t), value :: n
+            integer(c_size_t) :: done
+        end function c_send
+
+        function c_receive(fd, buffer, n, flags) bind(C, name='recv') result(got)
+            import :: c_int, c_char, c_size_t
+            integer(c_int), value :: fd, flags
+            character(kind=c_char), intent(out) :: buffer(*)
+            integer(c_size_t), value :: n
+            integer(c_size_t) :: got
+        end function c_receive
+
+        function c_shutdown(fd, how) bind(C, name='shutdown') result(rc)
+            import :: c_int
+            integer(c_int), value :: fd, how
+            integer(c_int) :: rc
+        end function c_shutdown
+    end interface
+
+contains
+
+#ifdef FORTSTD_MACOS
+    integer(c_int) function c_accept(fd, address, length, flags)
+        integer(c_int), intent(in) :: fd, flags
+        type(c_ptr), intent(in) :: address, length
+        c_accept = c_accept_plain(fd, address, length)
+    end function c_accept
+#endif
+
+    integer(c_int) function net_connect(host, port, deadline, handle) result(e)
+        character(*), intent(in) :: host
+        integer, intent(in) :: port
+        integer(int64), intent(in) :: deadline
+        integer(int64), intent(inout) :: handle
+        type(addrinfo_t), pointer :: item
+        type(c_ptr) :: list, next
+        integer(int64) :: now, until
+        integer(c_int) :: fd
+        integer :: left
+        e = find(host, port, 0_c_int, list)
+        if (e /= 0) return
+        left = 0
+        next = list
+        do while (c_associated(next))
+            call c_f_pointer(next, item)
+            next = item%next
+            left = left + 1
+        end do
+        next = list
+        do while (c_associated(next))
+            call c_f_pointer(next, item)
+            next = item%next
+            until = deadline
+            if (deadline >= 0) then
+                ! an address that does not answer leaves time for the others
+                now = time_steady()
+                until = now + max(0_int64, deadline - now) / left
+            end if
+            left = left - 1
+            e = make_socket(item, fd)
+            if (e /= 0) cycle
+            if (c_connect(fd, item%address, item%length) /= 0) e = last_error()
+            if (e == EINPROGRESS .or. e == EINTR) then
+                e = wait_for(fd, POLLOUT, until)
+                if (e == 0) e = socket_error(fd)
+            end if
+            if (e == 0) then
+                handle = fd
+                exit
+            end if
+            call close_fd(fd)
+        end do
+        call c_freeaddrinfo(list)
+    end function net_connect
+
+    integer(c_int) function net_listen(address, port, handle, actual_port) result(e)
+        character(*), intent(in) :: address
+        integer, intent(in) :: port
+        integer(int64), intent(inout) :: handle
+        integer, intent(inout) :: actual_port
+        if (len(address) > 0) then
+            e = listen_at(address, port, handle, actual_port)
+            return
+        end if
+        e = listen_at('::', port, handle, actual_port)      ! takes IPv4 too
+        if (e /= 0) e = listen_at('0.0.0.0', port, handle, actual_port)
+    end function net_listen
+
+    integer(c_int) function listen_at(address, port, handle, actual_port) result(e)
+        character(*), intent(in) :: address
+        integer, intent(in) :: port
+        integer(int64), intent(inout) :: handle
+        integer, intent(inout) :: actual_port
+        type(addrinfo_t), pointer :: item
+        type(c_ptr) :: list
+        integer(c_int8_t) :: own(128)
+        integer(c_int) :: fd, rc, length
+        e = find(address, port, AI_PASSIVE, list)
+        if (e /= 0) return
+        call c_f_pointer(list, item)
+        e = make_socket(item, fd)
+        if (e == 0) then
+            ! otherwise the port of an ended program is taken for a minute
+            rc = c_set_option(fd, SOL_SOCKET, SO_REUSEADDR, 1_c_int, 4_c_int)
+            if (item%family == AF_INET6) rc = c_set_option(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0_c_int, 4_c_int)
+            length = size(own)
+            if (c_bind(fd, item%address, item%length) /= 0) then
+                e = last_error()
+            else if (c_listen(fd, BACKLOG) /= 0) then
+                e = last_error()
+            else if (c_own_address(fd, own, length) /= 0) then
+                e = last_error()
+            end if
+            if (e == 0) then
+                handle = fd
+                actual_port = 256 * iand(int(own(3)), 255) + iand(int(own(4)), 255)
+            else
+                call close_fd(fd)
+            end if
+        end if
+        call c_freeaddrinfo(list)
+    end function listen_at
+
+    integer(c_int) function net_accept(listener, deadline, handle) result(e)
+        integer(int64), intent(in) :: listener, deadline
+        integer(int64), intent(inout) :: handle
+        integer(c_int) :: fd
+        do
+            fd = c_accept(int(listener, c_int), c_null_ptr, c_null_ptr, SOCK_CLOEXEC)
+            e = 0
+            if (fd < 0) e = last_error()
+            if (e == EINTR .or. e == ECONNABORTED) cycle
+            if (e /= EAGAIN) exit
+            e = wait_for(int(listener, c_int), POLLIN, deadline)
+            if (e /= 0) return
+        end do
+        if (e /= 0) return
+        call prepare(fd)
+        handle = fd
+    end function net_accept
+
+    integer(c_int) function net_send(handle, text, deadline) result(e)
+        integer(int64), intent(in) :: handle, deadline
+        character(*), intent(in) :: text
+        integer(int64) :: done, n
+        done = 0
+        e = 0
+        do while (done < len(text, int64))
+            n = c_send(int(handle, c_int), text(done + 1:), len(text, int64) - done, MSG_NOSIGNAL)
+            if (n >= 0) then
+                done = done + n
+                cycle
+            end if
+            e = last_error()
+            if (e == EINTR) cycle
+            if (e == EAGAIN) e = wait_for(int(handle, c_int), POLLOUT, deadline)
+            if (e /= 0) return
+        end do
+        e = 0
+    end function net_send
+
+    integer(c_int) function net_receive(handle, buffer, deadline, got) result(e)
+        integer(int64), intent(in) :: handle, deadline
+        character(*), intent(inout) :: buffer
+        integer(int64), intent(inout) :: got
+        do
+            got = c_receive(int(handle, c_int), buffer, len(buffer, c_size_t), 0_c_int)
+            e = 0
+            if (got >= 0) return
+            e = last_error()
+            if (e == EINTR) cycle
+            if (e == EAGAIN) e = wait_for(int(handle, c_int), POLLIN, deadline)
+            if (e /= 0) return
+        end do
+    end function net_receive
+
+    integer(c_int) function net_finish(handle) result(e)
+        integer(int64), intent(in) :: handle
+        e = 0
+        if (c_shutdown(int(handle, c_int), SHUT_WR) /= 0) e = last_error()
+    end function net_finish
+
+    integer(c_int) function find(host, port, flags, list) result(e)
+        character(*), intent(in) :: host
+        integer, intent(in) :: port
+        integer(c_int), intent(in) :: flags
+        type(c_ptr), intent(out) :: list
+        character(len=12) :: service
+        write (service, '(i0)') port
+        e = 0
+        list = c_null_ptr
+        if (c_getaddrinfo(host // c_null_char, trim(service) // c_null_char, addrinfo_t(flags=flags), &
+            list) /= 0) e = NET_UNKNOWN_HOST
+    end function find
+
+    integer(c_int) function make_socket(item, fd) result(e)
+        type(addrinfo_t), intent(in) :: item
+        integer(c_int), intent(out) :: fd
+        e = 0
+        fd = c_socket(item%family, ior(item%kind, SOCK_CLOEXEC), item%protocol)
+        if (fd < 0) then
+            e = last_error()
+        else
+            call prepare(fd)
+        end if
+    end function make_socket
+
+    subroutine prepare(fd)
+        !! Small messages leave at once, and started programs do not get it.
+        integer(c_int), intent(in) :: fd
+        integer(c_int) :: rc
+        call keep_private(fd)
+        call keep_from_waiting(fd)
+        rc = c_set_option(fd, IPPROTO_TCP, TCP_NODELAY, 1_c_int, 4_c_int)
+#ifdef FORTSTD_MACOS
+        rc = c_set_option(fd, SOL_SOCKET, SO_NOSIGPIPE, 1_c_int, 4_c_int)
+#endif
+    end subroutine prepare
+
+    integer(c_int) function socket_error(fd) result(e)
+        !! How the attempt to connect ended.
+        integer(c_int), intent(in) :: fd
+        integer(c_int) :: length
+        length = 4
+        e = 0
+        if (c_get_option(fd, SOL_SOCKET, SO_ERROR, e, length) /= 0) e = last_error()
+    end function socket_error
+
+    integer(c_int) function wait_for(fd, events, deadline) result(e)
+        integer(c_int), intent(in) :: fd
+        integer(c_short), intent(in) :: events
+        integer(int64), intent(in) :: deadline
+        type(pollfd_t) :: item(1)
+        integer(int64) :: rest
+        integer(c_int) :: rc
+        item(1)%fd = fd
+        item(1)%events = events
+        do
+            rest = -1
+            if (deadline >= 0) rest = max(0_int64, deadline - time_steady())
+            rc = c_poll(item, 1_c_long, milliseconds(rest))
+            e = 0
+            if (rc > 0) return
+            if (rc < 0) then
+                e = last_error()
+                if (e /= EINTR) return
+            else if (rest == 0) then
+                e = NET_LATE
+                return
+            end if
+        end do
+    end function wait_for
+#endif
+#endif
+#endif
+end module fortstd_network_posix

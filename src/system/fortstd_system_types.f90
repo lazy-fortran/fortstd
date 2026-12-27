@@ -13,7 +13,8 @@ module fortstd_system_types
         MUST_CREATE = 3
 
     integer, parameter, public :: CAN_USE_FILES = 1, CAN_LINK = 2, CAN_SET_PERMISSIONS = 3, &
-        CAN_START_PROGRAMS = 4, CAN_MAP_FILES = 5, CAN_USE_THREADS = 6, CAN_SYNC_DISK = 7
+        CAN_START_PROGRAMS = 4, CAN_MAP_FILES = 5, CAN_USE_THREADS = 6, CAN_SYNC_DISK = 7, &
+        CAN_USE_NETWORK = 8
 
     integer(int64), parameter, public :: NO_HANDLE = -1
 

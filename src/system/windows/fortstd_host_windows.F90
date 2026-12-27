@@ -1362,7 +1362,7 @@ contains
         !! Links need a right that ordinary users may lack, and only the
         !! read-only mark exists of the permissions.
         integer, intent(in) :: ability
-        host_can = any(ability == [CAN_USE_FILES, CAN_START_PROGRAMS, CAN_MAP_FILES])
+        host_can = any(ability == [CAN_USE_FILES, CAN_START_PROGRAMS, CAN_MAP_FILES, CAN_USE_NETWORK])
 #ifndef FORTSTD_SERIAL
         host_can = host_can .or. ability == CAN_USE_THREADS
 #endif

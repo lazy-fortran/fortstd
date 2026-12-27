@@ -72,7 +72,8 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
 - [x] Files mapped into memory, read and written from any variable, and loops in threads, for fortio.
 - [ ] Common memory of two programs.
 - [ ] Confinement and limits on Linux, starter program. Examination of macOS and Windows.
-- [ ] Network and terminal.
+- [x] Connections over TCP, alone and in the queue. Linux, macOS and Windows.
+- [ ] Terminal, names of local connections, encryption.
 - [ ] Check in the shared CI that no other repository declares system functions or adds C for them, with a list of
       present exceptions that only gets shorter.
 
@@ -80,7 +81,7 @@ Order of the users. Each one deletes its own C in the same change:
 
 | Repository | C lines now | Replaced by |
 |---|---|---|
-| fx | 4,870 | objects, leases and collection of the store. Action records, eviction and programs are done |
+| fx | none, done | |
 | fortui | 3,270 | terminal, network, AppKit, choice of files. Programs and threads are done |
 | fo | none, done | |
 | dat, Forty | none, direct calls | files, programs with access lists |
