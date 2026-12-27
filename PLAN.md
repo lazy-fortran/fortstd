@@ -75,6 +75,7 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
 - [ ] Confinement to chosen files, limits through control groups. Examination of macOS and Windows.
 - [x] Connections over TCP, alone and in the queue. Linux, macOS and Windows.
 - [x] Terminal: single keys and size on Linux, macOS and Windows, programs in a new terminal.
+- [x] Datagrams, also to a group of computers. Linux, macOS and Windows.
 - [x] Names of local connections. Encryption is no part of the interface, `fortcrypt` will supply it.
 - [ ] Check in the shared CI that no other repository declares system functions or adds C for them, with a list of
       present exceptions that only gets shorter.
@@ -84,10 +85,11 @@ Order of the users. Each one deletes its own C in the same change:
 | Repository | C lines now | Replaced by |
 |---|---|---|
 | fx | none, done | |
-| fortui | 3,270 | terminal, network, AppKit, choice of files. Programs and threads are done |
+| fortui | 2,153 | AppKit, choice of files, dark mode. All else is done |
 | fo | none, done | |
 | dat, Forty | none, direct calls | files, programs with access lists |
-| fortweb | none, direct calls | network, waiting, watching, programs without `fork` |
+| fortweb, fortshell, fortterm, fortscan, fortoffice | none for the system, done | |
+| fortjam | 884, done | audio, MIDI, signals and memory order stay in C |
 | fortmcp | none, done | |
 
 Acceptance: the same tests pass for each group on every system that its first user supports today, for fx and fo also Windows, before
