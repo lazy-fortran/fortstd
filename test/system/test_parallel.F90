@@ -4,6 +4,8 @@ module loops
     use iso_fortran_env, only: int64
     use fortstd_parallel, only: parallel_do, lock_t, lock_take, lock_give
     use fortstd_system, only: time_steady, time_sleep
+    use fortstd_string, only: string_list_t
+    use fortstd_json_parse, only: json_extract_int
     implicit none
 
     type :: table_t
@@ -63,6 +65,29 @@ contains
         table%thread(item) = thread
         table%work(thread) = table%work(thread) + item
     end subroutine note
+
+    recursive subroutine keep_texts(item, thread, context)
+        !! A list that grows and is sorted, and a value deep in a JSON text. Counts what is right.
+        integer(int64), intent(in) :: item
+        integer, intent(in) :: thread
+        type(c_ptr), intent(in) :: context
+        type(table_t), pointer :: table
+        type(string_list_t) :: list
+        integer :: k, value
+        logical :: found
+        call c_f_pointer(context, table)
+        do k = 100, 1, -1
+            call list%push(repeat(achar(96 + mod(int(item), 26) + 1), k))
+        end do
+        call list%sort()
+        do k = 1, 100
+            if (len(list%items(k)%s) /= k) return
+            if (verify(list%items(k)%s, achar(96 + mod(int(item), 26) + 1)) > 0) return
+        end do
+        call json_extract_int('{"' // list%items(20)%s // '": {"b": [1, ' // achar(48 + mod(int(item), 10)) // ']}}', &
+            list%items(20)%s // '.b[2]', value, found)
+        if (found .and. value == mod(item, 10_int64)) table%calls(item) = 1
+    end subroutine keep_texts
 
     subroutine rest(item, thread, context)
         !! Long enough for all threads to overlap, on one core too.
@@ -145,6 +170,10 @@ program test_parallel
     table = table_t()
     call parallel_do(note, MANY, 4, c_loc(table))
     call test_assert_equal_int(suite, threads, maxval(table%thread), 'threads again after a nested loop')
+
+    table = table_t()
+    call parallel_do(keep_texts, MANY, 8, c_loc(table))
+    call test_assert_equal_int(suite, int(MANY), sum(table%calls), 'each thread has its own texts')
 
     call parallel_do(count_up, 200_int64, 4, c_loc(shared))
     call test_assert_equal_int(suite, 200, shared%count, 'nobody comes between under a lock')

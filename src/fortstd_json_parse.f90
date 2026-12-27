@@ -1,7 +1,7 @@
 module fortstd_json_parse
     use, intrinsic :: iso_fortran_env, only: int64, real64
-    use fortstd_number, only: read_number
-    use fortstd_string, only: str, string_t
+    use fortstd_number, only: read_number, write_number
+    use fortstd_string, only: string_list_t, string_t
     implicit none
     private
 
@@ -709,15 +709,16 @@ contains
         logical, intent(out) :: found
         type(json_parser_t) :: p
         type(json_event_t) :: event
-        type(string_t) :: segments(64), key_stack(MAX_DEPTH)
+        type(string_list_t) :: segments, key_stack    ! no variables of the type string_t, because of threads
         integer :: n_segs, depth
         integer :: arr_idx(MAX_DEPTH)
         logical :: is_arr(MAX_DEPTH), matched
 
         found = .false.
         matched = .false.
-        call parse_path(path, segments, n_segs)
-        if (n_segs > size(segments)) return
+        allocate (segments%items(64), key_stack%items(MAX_DEPTH))
+        call parse_path(path, segments%items, n_segs)
+        if (n_segs > size(segments%items)) return
         call json_parser_init_strict(p, input)
         depth = 0
         arr_idx = 0
@@ -738,25 +739,25 @@ contains
                 depth = depth + 1
                 is_arr(depth) = event%event_type == JSON_ARRAY_START
                 arr_idx(depth) = 0
-                key_stack(depth)%s = ''
+                key_stack%items(depth)%s = ''
             case (JSON_OBJECT_END, JSON_ARRAY_END)
                 if (.not. stack_index_is_valid(depth)) return
                 depth = depth - 1
             case (JSON_KEY)
                 if (.not. stack_index_is_valid(depth)) return
-                key_stack(depth)%s = event%string_val
+                key_stack%items(depth)%s = event%string_val
             case (JSON_STRING, JSON_INTEGER, JSON_REAL, JSON_BOOL, JSON_NULL_VAL)
                 if (stack_index_is_valid(depth)) then
                     if (is_arr(depth)) arr_idx(depth) = arr_idx(depth) + 1
                 end if
                 if (.not. matched .and. event%event_type == wanted) then
-                    if (path_matches(key_stack, arr_idx, is_arr, depth, &
-                            segments, n_segs)) then
+                    if (path_matches(key_stack%items, arr_idx, is_arr, depth, &
+                            segments%items, n_segs)) then
                         result = event
                         matched = .true.
                     end if
                 end if
-                if (stack_index_is_valid(depth)) key_stack(depth)%s = ''
+                if (stack_index_is_valid(depth)) key_stack%items(depth)%s = ''
             end select
         end do
     end subroutine json_extract_event
@@ -770,7 +771,8 @@ contains
         integer, intent(in) :: depth
         type(string_t), intent(in) :: segments(:)
         integer, intent(in) :: n_segs
-        integer :: i
+        character(len=24) :: number
+        integer :: i, n
 
         path_matches = .false.
         if (depth /= n_segs) return
@@ -780,7 +782,8 @@ contains
 
         do i = 1, depth
             if (is_arr(i)) then
-                if (segments(i)%s /= str(arr_idx(i))) return
+                call write_number(arr_idx(i), number, n)
+                if (segments(i)%s /= number(:n)) return
             else
                 if (.not. allocated(key_stack(i)%s)) return
                 if (len(key_stack(i)%s) /= len(segments(i)%s)) return
