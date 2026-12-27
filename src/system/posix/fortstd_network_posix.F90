@@ -201,6 +201,7 @@ contains
             call close_fd(fd)
         end do
         call c_freeaddrinfo(list)
+        if (e == ECONNREFUSED) e = NET_NOBODY
     end function net_connect
 
     integer(c_int) function net_listen(address, port, handle, actual_port) result(e)

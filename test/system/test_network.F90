@@ -141,7 +141,7 @@ contains
         call check(.not. status%ok(), 'a port belongs to one listener')
         call network_close(listener, status)
         call network_connect(connection, '127.0.0.1', port, status, 5 * SECOND)
-        call check(status%code == STD_ERR_IO .and. status%system_error > 0, 'nobody listens: refused by the system')
+        call check(status%code == STD_ERR_NOT_FOUND, 'nobody listens at the port')
         call network_connect(connection, 'no-such-name.invalid', 80, status, 5 * SECOND)
         call check(status%code == STD_ERR_NOT_FOUND, 'a name without address')
         call network_connect(connection, '127.0.0.1', 65536, status)
