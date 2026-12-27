@@ -624,6 +624,8 @@ contains
                 line = line // ' ' // quoted(job%arguments%items(k)%s)
             end do
             command = wide(line)
+            ! cmd would take "/cmd.exe" for its option /c
+            command(2:size(program)) = program(:size(program) - 1)
             environment_at = c_null_ptr
             if (allocated(job%environment)) then
                 environment = environment_block(job%environment)

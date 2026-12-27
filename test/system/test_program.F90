@@ -452,6 +452,13 @@ contains
         end do
         call program_run(job, result, st, output=output)
         call test_assert_equal_str(suite, expected, plain(output), 'arguments arrive unchanged')
+        if (system_name() /= 'windows') return
+        ! cmd looks for its options in its own name too
+        job = job_t(program='cmd')
+        call job%arguments%push('/c')
+        call job%arguments%push('echo it')
+        call program_run(job, result, st, output=output)
+        call test_assert_equal_str(suite, 'it' // new_line('a'), plain(output), 'the system''s own shell')
     end subroutine test_arguments
 
     subroutine test_environment()
