@@ -160,7 +160,7 @@ A build with the macro `FORTSTD_SERIAL` needs no threads of the system and runs 
 
 `background_start(background, work, context)` calls `work(context)` in a thread of its own, for a program that must answer its user meanwhile. `background_done` asks
 whether it has returned, `background_wait` waits for it. Data that both use belong between `lock_take` and `lock_give`. Without threads the work is done before
-`background_start` returns.
+`background_start` returns, unless the caller passes a `status`, which then says that nothing was done.
 
 `follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
 Files and folders created with rights for their owner only, such as 600, are closed to all others on Windows too, except the system and administrators.
