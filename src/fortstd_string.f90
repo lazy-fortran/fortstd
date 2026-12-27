@@ -12,6 +12,8 @@ module fortstd_string
     private
 
     type, public :: string_t
+        !! Work in threads has no variables of this type but lists or arrays in a type of its own: gfortran before 16 keeps
+        !! variables of a type with its own `write` in one place for all threads.
         character(len=:), allocatable :: s
     contains
         procedure, private :: write_string
@@ -371,15 +373,15 @@ contains
     subroutine list_push(self, s)
         class(string_list_t), intent(inout) :: self
         character(*), intent(in) :: s
-        type(string_t), allocatable :: grown(:)
+        type(string_list_t) :: grown
         integer :: k
         if (.not. allocated(self%items)) allocate (self%items(8))
         if (self%n == size(self%items)) then
-            allocate (grown(2 * self%n))
+            allocate (grown%items(2 * self%n))
             do k = 1, self%n
-                call move_alloc(self%items(k)%s, grown(k)%s)
+                call move_alloc(self%items(k)%s, grown%items(k)%s)
             end do
-            call move_alloc(grown, self%items)
+            call move_alloc(grown%items, self%items)
         end if
         self%n = self%n + 1
         self%items(self%n)%s = s
