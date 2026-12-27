@@ -14,6 +14,7 @@ module fortstd_network_none
     implicit none
     private
 
+    public :: net_connect_local, net_listen_local
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
 
     integer(c_int), parameter :: MISSING = 1
@@ -35,6 +36,19 @@ contains
         integer, intent(inout) :: actual_port
         e = MISSING
     end function net_listen
+
+    integer(c_int) function net_connect_local(name, deadline, handle) result(e)
+        character(*), intent(in) :: name
+        integer(int64), intent(in) :: deadline
+        integer(int64), intent(inout) :: handle
+        e = MISSING
+    end function net_connect_local
+
+    integer(c_int) function net_listen_local(name, handle) result(e)
+        character(*), intent(in) :: name
+        integer(int64), intent(inout) :: handle
+        e = MISSING
+    end function net_listen_local
 
     integer(c_int) function net_accept(listener, deadline, handle) result(e)
         integer(int64), intent(in) :: listener, deadline

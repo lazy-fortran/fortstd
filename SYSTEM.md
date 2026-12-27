@@ -50,7 +50,7 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
-| network | connect, listen, accept, send, receive, finish sending, close. In the queue: new connection, receive, send. Planned: names of local connections, encryption |
+| network | connect, listen, accept, send, receive, finish sending, close. In the queue: new connection, receive, send. A file name instead of a port for programs on one computer |
 | time and chance | date, steady clock, random bytes |
 | terminal | open for single keys, close, size, write, read. In the queue: keys, change of size. A program in a new terminal, its size |
 
@@ -102,6 +102,19 @@ call network_connect(connection, 'localhost', listener%port, status, limit)
 call network_send(connection, text, status, limit)
 call network_receive(connection, text, status, limit)  ! empty: the other side has finished
 ```
+
+Programs of one user on one computer need no port. A file is the name of the listener:
+
+```fortran
+call network_listen_local(listener, folder // '/editor', status)    ! STD_ERR_BUSY if another program listens there
+call network_connect_local(connection, folder // '/editor', status) ! STD_ERR_NOT_FOUND if none does
+```
+
+A lock beside the name belongs to the listener. So of two programs that start at once one gets the name, and what a crashed program left is replaced.
+On Windows the rights of the folder decide who may connect, elsewhere only the owner may.
+
+The interface does not encrypt, as no system offers that in a common way. The planned library `fortcrypt` will supply TLS above these connections. Until
+then programs fetch from `https` addresses with `curl`.
 
 A server gives its listener and its connections to the queue, together with its programs:
 

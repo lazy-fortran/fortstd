@@ -11,24 +11,26 @@ module fortstd_network_posix
     use fortstd_network_types
     use fortstd_pipe_posix, only: close_fd, keep_from_waiting, keep_private, pollfd_t, c_poll, &
         milliseconds, POLLIN, POLLOUT
-    use fortstd_system, only: time_steady
+    use fortstd_host_posix, only: host_set_permissions
+    use fortstd_system, only: time_steady, time_sleep
     use fortstd_system_types, only: NO_HANDLE
     implicit none
     private
 
+    public :: net_connect_local, net_listen_local
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
 
     integer(c_int), parameter :: SOCK_STREAM = 1, AI_PASSIVE = 1, SHUT_WR = 1, IPPROTO_IPV6 = 41, &
-        IPPROTO_TCP = 6, TCP_NODELAY = 1, BACKLOG = 128, EINTR = 4
+        IPPROTO_TCP = 6, TCP_NODELAY = 1, BACKLOG = 128, EINTR = 4, AF_UNIX = 1, ENOENT = 2
 #ifdef FORTSTD_LINUX
     integer(c_int), parameter :: AF_INET6 = 10, SOL_SOCKET = 1, SO_REUSEADDR = 2, SO_ERROR = 4, &
-        IPV6_V6ONLY = 26, EAGAIN = 11, EINPROGRESS = 115, ECONNABORTED = 103, MSG_NOSIGNAL = 16384, &
+        IPV6_V6ONLY = 26, EAGAIN = 11, EINPROGRESS = 115, ECONNABORTED = 103, MSG_NOSIGNAL = 16384, ECONNREFUSED = 111, &
         SOCK_CLOEXEC = int(o'2000000')
 #endif
 #ifdef FORTSTD_MACOS
     ! A broken connection raises no signal because of SO_NOSIGPIPE.
     integer(c_int), parameter :: AF_INET6 = 30, SOL_SOCKET = 65535, SO_REUSEADDR = 4, SO_ERROR = 4103, &
-        IPV6_V6ONLY = 27, EAGAIN = 35, EINPROGRESS = 36, ECONNABORTED = 53, MSG_NOSIGNAL = 0, &
+        IPV6_V6ONLY = 27, EAGAIN = 35, EINPROGRESS = 36, ECONNABORTED = 53, MSG_NOSIGNAL = 0, ECONNREFUSED = 61, &
         SO_NOSIGPIPE = 4130, SOCK_CLOEXEC = 0
 #endif
 
@@ -248,6 +250,84 @@ contains
         end if
         call c_freeaddrinfo(list)
     end function listen_at
+
+    integer(c_int) function net_connect_local(name, deadline, handle) result(e)
+        character(*), intent(in) :: name
+        integer(int64), intent(in) :: deadline
+        integer(int64), intent(inout) :: handle
+        type(addrinfo_t) :: item
+        character(kind=c_char), target :: address(110)
+        integer(c_int) :: fd
+        call name_address(name, address, item)
+        e = make_socket(item, fd)
+        if (e /= 0) return
+        do
+            if (c_connect(fd, item%address, item%length) == 0) exit
+            e = last_error()
+            if (e == EINPROGRESS .or. e == EINTR) then
+                e = wait_for(fd, POLLOUT, deadline)
+                if (e == 0) e = socket_error(fd)
+            else if (e == EAGAIN) then
+                ! so Linux tells that too many wait to be accepted
+                e = NET_LATE
+                if (deadline < 0 .or. time_steady() < deadline) then
+                    call time_sleep(1000000_int64)
+                    cycle
+                end if
+            end if
+            exit
+        end do
+        if (e == ENOENT .or. e == ECONNREFUSED) e = NET_NOBODY
+        if (e == 0) then
+            handle = fd
+        else
+            call close_fd(fd)
+        end if
+    end function net_connect_local
+
+    integer(c_int) function net_listen_local(name, handle) result(e)
+        character(*), intent(in) :: name
+        integer(int64), intent(inout) :: handle
+        type(addrinfo_t) :: item
+        character(kind=c_char), target :: address(110)
+        integer(c_int) :: fd
+        call name_address(name, address, item)
+        e = make_socket(item, fd)
+        if (e /= 0) return
+        if (c_bind(fd, item%address, item%length) /= 0) e = last_error()
+        ! before anyone can connect
+        if (e == 0) e = host_set_permissions(name, int(o'600'))
+        if (e == 0) then
+            if (c_listen(fd, BACKLOG) /= 0) e = last_error()
+        end if
+        if (e == 0) then
+            handle = fd
+        else
+            call close_fd(fd)
+        end if
+    end function net_listen_local
+
+    subroutine name_address(name, address, item)
+        !! struct sockaddr_un. The name ends with a NUL.
+        character(*), intent(in) :: name
+        character(kind=c_char), intent(out), target :: address(110)
+        type(addrinfo_t), intent(out) :: item
+        integer :: k
+        address = c_null_char
+#ifdef FORTSTD_LINUX
+        address(1) = achar(AF_UNIX)
+#endif
+#ifdef FORTSTD_MACOS
+        address(1) = achar(len(name) + 3)
+        address(2) = achar(AF_UNIX)
+#endif
+        do k = 1, len(name)
+            address(k + 2) = name(k:k)
+        end do
+        item%family = AF_UNIX
+        item%length = len(name) + 3
+        item%address = c_loc(address)
+    end subroutine name_address
 
     integer(c_int) function net_accept(listener, deadline, handle) result(e)
         integer(int64), intent(in) :: listener, deadline

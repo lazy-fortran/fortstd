@@ -6,7 +6,8 @@ program test_network
     use fortstd_program
     use fortstd_status
     use fortstd_string, only: string_list_t
-    use fortstd_system, only: time_steady, time_sleep, program_own, system_can, CAN_USE_NETWORK
+    use fortstd_system, only: time_steady, time_sleep, program_own, system_can, folder_create_temporary, &
+        folder_remove_tree, file_exists, file_info, file_write_all, file_info_t, CAN_USE_NETWORK, CAN_SET_PERMISSIONS
     use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_str
     implicit none
@@ -15,9 +16,11 @@ program test_network
     type(status_t) :: status
     type(test_suite_t) :: suite
     type(string_list_t) :: arguments
+    character(len=:), allocatable :: folder
 
     call program_arguments(arguments)
     if (arguments%n > 0) then
+        if (arguments%n > 1) call hold_name(arguments%items(2)%s)
         call time_sleep(20 * SECOND)        ! as the started program
         stop
     end if
@@ -29,7 +32,10 @@ program test_network
     call limits()
     call failures()
     call large_text()
-    call many_at_once()
+    call many_at_once('')
+    call folder_create_temporary('fortstd-network-', folder, status)
+    call many_at_once(folder // '/many')
+    call local_names()
     call ends()
     call started_program()
     call test_suite_summary(suite)
@@ -190,8 +196,20 @@ contains
         call close_all(listener, here, there)
     end subroutine large_text
 
-    subroutine many_at_once()
-        !! One queue serves all of them, as a server does.
+    subroutine reach(connection, listener)
+        type(connection_t), intent(out) :: connection
+        type(listener_t), intent(in) :: listener
+        if (allocated(listener%name)) then
+            call network_connect_local(connection, listener%name, status, 5 * SECOND)
+        else
+            call network_connect(connection, '127.0.0.1', listener%port, status, 5 * SECOND)
+        end if
+    end subroutine reach
+
+    subroutine many_at_once(name)
+        !! One queue serves all of them, as a server does. Local, if `name` is
+        !! not empty.
+        character(*), intent(in) :: name
         integer, parameter :: N = 40
         type(listener_t) :: listener
         type(connection_t) :: clients(N), served(N)
@@ -201,12 +219,16 @@ contains
         character(len=:), allocatable :: text
         character(len=8) :: word
         integer :: k, n_served, answered, wrong
-        call network_listen(listener, 0, status)
+        if (len(name) > 0) then
+            call network_listen_local(listener, name, status)
+        else
+            call network_listen(listener, 0, status)
+        end if
         call queue_open(queue, status)
         call queue_accept(queue, listener, 1000, status)
         call good(status, 'accept by a queue')
         do k = 1, N
-            call network_connect(clients(k), '127.0.0.1', listener%port, status, 5 * SECOND)
+            call reach(clients(k), listener)
             if (.not. status%ok()) exit
             write (word, '(i8)') k
             call network_send(clients(k), word, status)
@@ -239,7 +261,7 @@ contains
         call queue_wait(queue, event, status, 5 * SECOND)
         call check(event%kind == EVENT_CLOSED, 'the queue reports that a client is gone')
         call queue_remove(queue, 1000)
-        call network_connect(clients(3), '127.0.0.1', listener%port, status, 5 * SECOND)
+        call reach(clients(3), listener)
         call queue_wait(queue, event, status, SECOND / 10)
         call check(event%kind == EVENT_NONE, 'a removed listener is silent')
         call queue_close(queue, status)
@@ -249,6 +271,77 @@ contains
         end do
         call network_close(listener, status)
     end subroutine many_at_once
+
+    subroutine hold_name(name)
+        !! In the started program.
+        character(*), intent(in) :: name
+        type(listener_t) :: listener
+        call network_listen_local(listener, name, status)
+        if (.not. status%ok()) error stop 2
+    end subroutine hold_name
+
+    subroutine local_names()
+        type(listener_t) :: listener, another
+        type(connection_t) :: here, there
+        type(file_info_t) :: info
+        type(job_t) :: job
+        type(program_t) :: run
+        character(len=:), allocatable :: name, text
+        integer(int64) :: start
+        name = folder // '/n' // achar(195) // achar(188) // ' m'
+        call network_connect_local(here, name, status, SECOND)
+        call check(status%code == STD_ERR_NOT_FOUND, 'nobody listens at a missing name')
+        call network_listen_local(listener, name, status)
+        call good(status, 'listen at a name')
+        if (system_can(CAN_SET_PERMISSIONS)) then
+            call file_info(name, info, status)
+            call check(iand(info%permissions, int(o'777')) == int(o'600'), 'the name is for its owner only')
+        end if
+        call network_listen_local(another, name, status)
+        call check(status%code == STD_ERR_BUSY, 'a name belongs to one listener')
+        call network_connect_local(here, name, status, SECOND)
+        call good(status, 'connect to a name')
+        call network_accept(there, listener, status, SECOND)
+        call network_send(here, 'bytes ' // achar(0), status)
+        call network_finish(here, status)
+        call network_receive(there, text, status, SECOND)
+        call check_equal(text, 'bytes ' // achar(0), 'bytes arrive unchanged')
+        call network_receive(there, text, status, SECOND)
+        call check(status%ok() .and. len(text) == 0, 'the other side sees the end')
+        call close_all(listener, here, there)
+        call check(.not. file_exists(name), 'the name goes with its listener')
+
+        call program_own(job%program, status)
+        call job%arguments%push('listen')
+        call job%arguments%push(name)
+        call program_start(run, job, status)
+        start = time_steady()
+        do while (time_steady() - start < 10 * SECOND)
+            call network_connect_local(here, name, status, SECOND)
+            if (status%ok()) exit
+            call time_sleep(SECOND / 100)
+        end do
+        call good(status, 'connect to another program')
+        call network_close(here, status)
+        call network_listen_local(listener, name, status)
+        call check(status%code == STD_ERR_BUSY, 'the name belongs to the other program')
+        call program_close(run, status)
+        call file_info(name, info, status, follow=.false.)
+        call check(status%ok(), 'a stopped program leaves its name')
+        call network_connect_local(here, name, status, SECOND)
+        call check(status%code == STD_ERR_NOT_FOUND, 'nobody listens there')
+        call network_listen_local(listener, name, status)
+        call good(status, 'the name of a stopped program is taken over')
+        call network_close(listener, status)
+
+        call file_write_all(name, 'text', status)
+        call network_listen_local(listener, name, status)
+        call check(status%code == STD_ERR_EXISTS .and. file_exists(name), 'an ordinary file is not replaced')
+        call network_listen_local(listener, folder // '/' // repeat('x', 100), status)
+        call check(status%code == STD_ERR_ARGUMENT, 'a name that is too long is refused')
+        call folder_remove_tree(folder, status)
+        call good(status, 'the folder is removed')
+    end subroutine local_names
 
     subroutine ends()
         !! Sending to a closed connection is an error and not the end of the

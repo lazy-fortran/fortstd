@@ -32,6 +32,7 @@ module fortstd_host_windows
         OPEN_REPARSE_POINT = int(z'200000', DW)
     integer(DW), parameter :: ATTR_READONLY = 1, ATTR_HIDDEN = 2, ATTR_SYSTEM = 4, &
         ATTR_FOLDER = 16, ATTR_NORMAL = 128, ATTR_REPARSE = 1024
+    integer(DW), parameter :: LOCAL_CONNECTION = -2147483613_DW     ! IO_REPARSE_TAG_AF_UNIX
     integer(DW), parameter :: TAG_SYMLINK = -1610612724_DW, TAG_MOUNT = -1610612733_DW
     integer(DW), parameter :: MOVE_REPLACE = 1, MOVE_WRITE_THROUGH = 8
     integer(DW), parameter :: ERR_FILE_NOT_FOUND = 2, ERR_PATH_NOT_FOUND = 3, ERR_ACCESS_DENIED = 5, &
@@ -801,6 +802,7 @@ contains
         ! a handle shows this attribute only if the link was not followed
         if (iand(st%attributes, ATTR_REPARSE) /= 0) then
             if (is_link_tag(reparse_tag(int(handle, HND)))) info%kind = KIND_LINK
+            if (reparse_tag(int(handle, HND)) == LOCAL_CONNECTION) info%kind = KIND_OTHER
         end if
         info%size = joined(st%size_high, st%size_low)
         info%modified = (basic%written - EPOCH_1601) * 100
