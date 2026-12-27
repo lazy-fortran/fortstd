@@ -169,6 +169,11 @@ program test_parallel
     end if
     call background_wait(background)
     call test_assert_equal_int(suite, 7, shared%count, 'waited for the work')
+    shared%count = 0
+    call background_start(background, answer, c_loc(shared), st)
+    call background_wait(background)
+    call test_assert(suite, st%ok() .eqv. threads > 1, 'a caller can ask whether it has a thread')
+    call test_assert_equal_int(suite, merge(7, 0, st%ok()), shared%count, 'nothing done without one')
 
     call system_set_variable('OMP_NUM_THREADS', status=st)
     call test_assert_equal_int(suite, merge(system_cores(), 1, system_can(CAN_USE_THREADS)), &

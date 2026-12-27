@@ -8,6 +8,7 @@ module fortstd_parallel
     !! `call background_start(background, work, context)`
     use iso_c_binding, only: c_int, c_ptr, c_null_ptr, c_loc, c_funloc, c_f_pointer
     use iso_fortran_env, only: int64
+    use fortstd_status, only: status_t, status_fail, STD_ERR_UNSUPPORTED
     use fortstd_system, only: system_can, system_cores, CAN_USE_THREADS
     use fortstd_system_types, only: NO_HANDLE
     use fortstd_threads_posix
@@ -152,13 +153,16 @@ contains
 
     ! work in the background
 
-    subroutine background_start(background, work, context)
+    subroutine background_start(background, work, context, status)
         !! Calls the module procedure `work` in a thread of its own and does not
         !! wait for it. Where the system gives no thread, it returns after the
-        !! work. A background that is still in use is waited for first.
+        !! work, or with `status` without having done it, for work that only
+        !! ends when the caller says so. A background that is still in use is
+        !! waited for first.
         type(background_t), intent(inout) :: background
         procedure(background_work) :: work
         type(c_ptr), intent(in) :: context
+        type(status_t), intent(out), optional :: status
         call background_wait(background)
         allocate (background%task)
         associate (task => background%task)
@@ -166,7 +170,11 @@ contains
             task%context = context
             if (host_thread_start(c_funloc(run_task), c_loc(background%task), task%thread) == 0) return
             task%thread = NO_HANDLE
-            call work(context)
+            if (present(status)) then
+                status = status_fail(STD_ERR_UNSUPPORTED, 'start in the background: the system gives no thread')
+            else
+                call work(context)
+            end if
             task%done = .true.
         end associate
     end subroutine background_start
