@@ -11,6 +11,14 @@ module fortstd_network_types
         integer(int64) :: handle = NO_HANDLE
     end type connection_t
 
+    type, public :: datagrams_t
+        !! A port that sends to and receives from any other one, without a
+        !! connection. A message arrives whole, or not at all.
+        integer(int64) :: handle = NO_HANDLE
+        integer :: port = 0
+        integer :: family = 0                   ! of addresses, as the system numbers it
+    end type datagrams_t
+
     type, public :: listener_t
         integer(int64) :: handle = NO_HANDLE
         integer :: port = 0
