@@ -12,6 +12,9 @@ module fortstd_guard_posix
     use fortstd_host_posix, only: last_error
     use fortstd_system, only: time_sleep
     use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting
+    ! One of the two has contents, as in fortstd_parallel.
+    use fortstd_threads_posix
+    use fortstd_threads_none
     implicit none
     private
 
@@ -27,6 +30,7 @@ module fortstd_guard_posix
     integer(c_int), parameter :: SIG_SETMASK = 3
 #endif
 
+    integer(int64), target, save :: lock(16) = LOCK_START   ! of what follows
     integer(c_int), save :: pipe(2) = -1        ! read by the guard, written by its caller
     integer(c_int), save :: caller = -1
     integer(c_int), allocatable, save :: programs(:, :)     ! number and ALONE or GROUP
@@ -121,26 +125,26 @@ contains
         integer(c_int) :: what
         what = merge(GROUP, ALONE, with_group)
         e = 0
-        !$omp critical (fortstd_guard)
+        call host_lock_take(lock)
         call check_caller()
         if (caller == -1) e = guard_start()
         if (e == 0) then
             call tell(pid, what)
             call note(pid, what)
         end if
-        !$omp end critical (fortstd_guard)
+        call host_lock_give(lock)
     end function guard_add
 
     subroutine guard_remove(pid)
         !! To be called while the number still belongs to the program.
         integer(c_int), intent(in) :: pid
-        !$omp critical (fortstd_guard)
+        call host_lock_take(lock)
         call check_caller()
         if (caller /= -1) then
             call tell(pid, ENDED)
             call note(pid, ENDED)
         end if
-        !$omp end critical (fortstd_guard)
+        call host_lock_give(lock)
     end subroutine guard_remove
 
     integer(c_int) function guard_hold(file) result(e)
@@ -148,7 +152,7 @@ contains
         !! takes over.
         integer(int64), intent(in) :: file
         integer(c_int) :: old
-        !$omp critical (fortstd_guard)
+        call host_lock_take(lock)
         call check_caller()
         held = [held, int(file, c_int)]
         old = pipe(2)
@@ -161,17 +165,17 @@ contains
             call tell(0_c_int, RETIRED, old)
             call close_fd(old)
         end if
-        !$omp end critical (fortstd_guard)
+        call host_lock_give(lock)
     end function guard_hold
 
     integer(c_int) function guard_let_go(file) result(e)
         integer(int64), intent(in) :: file
         e = 0
-        !$omp critical (fortstd_guard)
+        call host_lock_take(lock)
         call check_caller()
         held = pack(held, held /= int(file, c_int))
         if (caller /= -1) call tell(int(file, c_int), LET_GO)
-        !$omp end critical (fortstd_guard)
+        call host_lock_give(lock)
     end function guard_let_go
 
     subroutine check_caller()

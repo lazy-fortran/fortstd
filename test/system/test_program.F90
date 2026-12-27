@@ -1,12 +1,51 @@
+module starts
+    !! What the threads of the test do, since that has to be a module procedure.
+    use iso_c_binding, only: c_ptr, c_f_pointer
+    use iso_fortran_env, only: int64
+    use fortstd_program, only: job_t, program_result_t, program_run
+    use fortstd_status, only: status_t
+    implicit none
+
+    type :: starts_t
+        type(job_t) :: job
+        logical :: is_right(400) = .false.
+    end type starts_t
+
+contains
+
+    recursive subroutine start_one(item, thread, context)
+        integer(int64), intent(in) :: item
+        integer, intent(in) :: thread
+        type(c_ptr), intent(in) :: context
+        type(starts_t), pointer :: starts
+        type(job_t) :: job
+        type(program_result_t) :: result
+        type(status_t) :: status
+        character(len=mod(int(item) * 997, 3000)) :: text
+        character(len=:), allocatable :: output
+        call c_f_pointer(context, starts)
+        text = repeat('x', len(text))
+        job = starts%job
+        call job%arguments%push(text)
+        call program_run(job, result, status, output=output)
+        if (.not. status%ok()) return
+        starts%is_right(item) = result%exit_code == 0 .and. index(output, '[' // text // ']') == 1 .and. &
+            verify(output(len(text) + 3:), achar(13) // achar(10)) == 0
+    end subroutine start_one
+
+end module starts
+
 program test_program
     !! Programs, pipes and waiting. This program starts itself as the other
     !! program, so that the tests need no tool of the system.
-    use iso_c_binding, only: c_int, c_long, c_null_char
+    use iso_c_binding, only: c_int, c_long, c_null_char, c_loc
     use iso_fortran_env, only: int64, error_unit, output_unit
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system
     use fortstd_program
+    use fortstd_parallel, only: parallel_do
+    use starts, only: starts_t, start_one
     use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_str, test_assert_equal_int
     implicit none
@@ -94,6 +133,7 @@ contains
             call test_own_input()
             call test_endless_limit()
             call test_several()
+            call test_threads()
             call test_wake()
             call test_errors()
             call folder_remove_tree(base, st)
@@ -422,6 +462,14 @@ contains
         call program_run(job, result, st, output=output)
         call test_assert_equal_str(suite, '1' // new_line('a'), plain(output), 'bound to one processor')
     end subroutine test_cores
+
+    subroutine test_threads()
+        !! Several threads start programs, whose outputs differ in length.
+        type(starts_t), target :: starts
+        starts%job = self_as('arguments')
+        call parallel_do(start_one, size(starts%is_right, kind=int64), 8, c_loc(starts))
+        call test_assert_equal_int(suite, size(starts%is_right), count(starts%is_right), 'programs started by threads')
+    end subroutine test_threads
 
     subroutine test_exit_codes()
         type(program_result_t) :: result

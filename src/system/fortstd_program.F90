@@ -376,8 +376,8 @@ contains
         call queue_close(queue, other)
         call program_close(run, other)
         result%timed_out = timed_out
-        if (present(output)) output = texts(FROM_OUTPUT)%all()
-        if (present(error)) error = texts(FROM_ERROR)%all()
+        if (present(output)) call texts(FROM_OUTPUT)%all(output)
+        if (present(error)) call texts(FROM_ERROR)%all(error)
     end subroutine program_run
 
     subroutine text_add(self, part)
@@ -396,12 +396,14 @@ contains
         self%n = self%n + len(part)
     end subroutine text_add
 
-    function text_all(self) result(text)
+    subroutine text_all(self, text)
+        !! No function, since gfortran keeps the length of its result in one
+        !! place for all threads (GCC bug 113797).
         class(text_t), intent(in) :: self
-        character(len=:), allocatable :: text
+        character(len=:), allocatable, intent(out) :: text
         text = ''
         if (self%n > 0) text = self%buffer(1:self%n)
-    end function text_all
+    end subroutine text_all
 
     ! waiting
 

@@ -257,19 +257,31 @@ contains
     end subroutine children_of
 
 #ifdef FORTSTD_LINUX
+    pure integer function digits_of(number) result(n)
+        integer(c_int), intent(in) :: number
+        integer(c_int) :: rest
+        n = 1
+        rest = number / 10
+        do while (rest > 0)
+            n = n + 1
+            rest = rest / 10
+        end do
+    end function digits_of
+
     pure function process_file(pid, name) result(path)
+        !! The length is not deferred because of GCC bug 113797, see fortstd_program.
         integer(c_int), intent(in) :: pid
         character(*), intent(in) :: name
-        character(len=:), allocatable :: path
+        character(len=7 + digits_of(pid) + len(name)) :: path
         integer(c_int) :: rest
-        path = '/' // name
+        integer :: k
+        path = '/proc/'
+        path(len(path) - len(name):) = '/' // name
         rest = pid
-        do
-            path = achar(ichar('0') + mod(rest, 10_c_int)) // path
+        do k = 6 + digits_of(pid), 7, -1
+            path(k:k) = achar(ichar('0') + mod(rest, 10_c_int))
             rest = rest / 10
-            if (rest == 0) exit
         end do
-        path = '/proc/' // path
     end function process_file
 
     pure integer(c_int) function number_in(digits) result(number)
