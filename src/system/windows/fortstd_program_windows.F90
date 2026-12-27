@@ -10,12 +10,14 @@ module fortstd_program_windows
     use fortstd_string, only: string_list_t, to_lower, to_upper
     use fortstd_system_types, only: NO_HANDLE, file_info_t, folder_t, KIND_FOLDER
     use fortstd_host_windows, only: host_close, host_info, wide, narrow
+    use fortstd_terminal_types, only: terminal_size_t
+    use fortstd_terminal_windows, only: term_create, term_set_size, term_end, term_take
     use fortstd_network_windows, only: net_accept_begin, net_accept_end, net_close
     implicit none
     private
 
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
-        jobs_environment, jobs_replace, jobs_arguments
+        jobs_environment, jobs_replace, jobs_arguments, jobs_resize
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
     public :: own_input
 
@@ -27,7 +29,8 @@ module fortstd_program_windows
         OVERLAPPED = int(z'40000000', DW), REJECT_REMOTE = 8
     integer(DW), parameter :: SUSPENDED = 4, UNICODE_ENVIRONMENT = 1024, EXTENDED_INFO = int(z'80000', DW), &
         NO_WINDOW = int(z'8000000', DW), USE_HANDLES = 256
-    integer(c_size_t), parameter :: HANDLE_LIST = int(z'20002', c_size_t)
+    integer(c_size_t), parameter :: HANDLE_LIST = int(z'20002', c_size_t), &
+        TERMINAL = int(z'20016', c_size_t)
     integer(DW), parameter :: KILL_ON_CLOSE = int(z'2000', DW)
     integer(c_int), parameter :: JOB_ACCOUNTING = 1, JOB_TRANSFERS = 8, JOB_LIMITS = 9
     integer(DW), parameter :: ERR_ACCESS_DENIED = 5, ERR_INVALID_PARAMETER = 87, ERR_BROKEN_PIPE = 109, &
@@ -547,7 +550,7 @@ contains
         type(program_t), intent(inout) :: run
         type(startup_t) :: startup
         type(process_t) :: process
-        integer(HND) :: own(3), given(3), object
+        integer(HND) :: own(3), given(3), object, console
         integer(HND), target :: passed(3)
         integer(c_int64_t) :: limits(18)
         integer(c_int64_t), target :: attributes(64)
@@ -563,6 +566,7 @@ contains
         own = 0
         given = 0
         object = 0
+        console = 0
         ! cmd.exe would read these letters as its own commands
         if (is_script(job%program)) then
             do k = 1, job%arguments%n
@@ -573,9 +577,18 @@ contains
             end do
         end if
         e = 0
-        call lead(job%input, 1, .true.)
-        call lead(job%output, 2, .false.)
-        call lead(job%error, 3, .false.)
+        if (allocated(job%new_terminal)) then
+            e = make_pipe(.true., own(1), given(1))
+            if (e == 0) e = make_pipe(.false., own(2), given(2))
+            if (e == 0) e = term_create(job%new_terminal, given(1), given(2), console)
+            ! the console has them, the program does not
+            call drop_handle(given(1))
+            call drop_handle(given(2))
+        else
+            call lead(job%input, 1, .true.)
+            call lead(job%output, 2, .false.)
+            call lead(job%error, 3, .false.)
+        end if
         if (e /= 0) then
             call clean_up()
             return
@@ -591,8 +604,12 @@ contains
         end do
         room = 512
         ok = 1
-        if (n > 0) ok = w_attributes_init(c_loc(attributes), 1_DW, 0_DW, room)
-        if (ok /= 0 .and. n > 0) then
+        if (n > 0 .or. console /= 0) ok = w_attributes_init(c_loc(attributes), 1_DW, 0_DW, room)
+        if (ok /= 0 .and. console /= 0) then
+            ok = w_attributes_update(c_loc(attributes), 0_DW, TERMINAL, transfer(console, c_null_ptr), &
+                8_c_size_t, c_null_ptr, c_null_ptr)
+            startup%attributes = c_loc(attributes)
+        else if (ok /= 0 .and. n > 0) then
             ok = w_attributes_update(c_loc(attributes), 0_DW, HANDLE_LIST, c_loc(passed), &
                 int(n * 8, c_size_t), c_null_ptr, c_null_ptr)
             startup%attributes = c_loc(attributes)
@@ -619,7 +636,7 @@ contains
                 folder_at = c_loc(folder(1))
             end if
             flags = ior(ior(SUSPENDED, UNICODE_ENVIRONMENT), EXTENDED_INFO)
-            if (.not. job%terminal) flags = ior(flags, NO_WINDOW)
+            if (.not. job%terminal .and. console == 0) flags = ior(flags, NO_WINDOW)
             object = w_create_job(c_null_ptr, c_null_ptr)
             if (object == 0) e = w_last_error()
             if (e == 0 .and. .not. job%leave_descendants) then
@@ -650,6 +667,11 @@ contains
         run%handle = process%process
         run%alert = process%process
         run%group = object
+        if (console /= 0) then
+            run%terminal = console
+            call term_end(console, after_programs=.true.)
+            console = 0
+        end if
         run%leave_descendants = job%leave_descendants
         if (own(1) /= 0) run%input%handle = own(1)
         if (own(2) /= 0) run%output%handle = own(2)
@@ -661,6 +683,7 @@ contains
 
         subroutine clean_up()
             integer :: i
+            if (console /= 0) call term_end(console, after_programs=.false.)
             if (given(3) == given(2)) given(3) = 0
             do i = 1, 3
                 call drop_handle(own(i))
@@ -789,9 +812,17 @@ contains
         e = 0
     end function jobs_let_go
 
+    integer(c_int) function jobs_resize(run, size) result(e)
+        type(program_t), intent(in) :: run
+        type(terminal_size_t), intent(in) :: size
+        e = term_set_size(int(run%terminal, HND), size)
+    end function jobs_resize
+
     subroutine jobs_release(run)
         type(program_t), intent(inout) :: run
         integer(HND) :: h
+        if (run%terminal /= NO_HANDLE) call term_end(int(run%terminal, HND), after_programs=.false.)
+        run%terminal = NO_HANDLE
         h = int(run%alert, HND)
         call drop_handle(h)
         h = int(run%group, HND)
@@ -858,7 +889,11 @@ contains
         if (queue%sources(index)%kind == SOURCE_PROGRAM) then
             op%notice%port = port
             op%notice%token = c_loc(op%position)
-            e = outcome(w_register(op%wait, handle, c_funloc(report_end), c_loc(op%notice), -1_DW, 8_DW))
+            e = await(op, handle)
+        else if (queue%sources(index)%kind == SOURCE_TERMINAL) then
+            op%notice%port = port
+            op%notice%token = c_loc(op%position)
+            e = await(op, handle)
         else
             if (w_port(handle, port, 0_c_intptr_t, 0_DW) == 0) then
                 e = w_last_error()
@@ -872,6 +907,18 @@ contains
             if (queue%sources(index)%kind == SOURCE_FOLDER) call drop_handle(handle)
         end if
     end function queue_add
+
+    integer(c_int) function await(op, handle) result(e)
+        !! Lets a thread of the system report once that the handle is ready.
+        type(operation_t), pointer, intent(in) :: op
+        integer(HND), intent(in) :: handle
+        integer(c_int) :: ok
+        if (op%wait /= 0) ok = w_unregister(op%wait, INVALID)
+        op%wait = 0
+        op%notice%fired = 0
+        e = outcome(w_register(op%wait, handle, c_funloc(report_end), c_loc(op%notice), -1_DW, 8_DW))
+        if (e /= 0) op%wait = 0
+    end function await
 
     subroutine begin(port, source, op)
         !! The next operation. If it cannot begin, its end is reported too.
@@ -952,6 +999,7 @@ contains
         integer(c_intptr_t) :: key
         integer(HND) :: handle
         integer(c_int) :: ok
+        logical :: resized
         integer :: k, i
         e = 0
         ms = int(min((limit + 999999) / 1000000, 2147483646_int64), DW)
@@ -980,6 +1028,16 @@ contains
         select case (queue%sources(k)%kind)
         case (SOURCE_PROGRAM)
             event%kind = EVENT_ENDED
+        case (SOURCE_TERMINAL)
+            resized = .false.
+            error = term_take(queue%sources(k)%handle, event%text, resized)
+            if (error == 0) error = await(op, int(queue%sources(k)%handle, HND))
+            if (error == 0) then
+                if (len(event%text) > 0) event%kind = EVENT_DATA
+                if (resized) event%kind = EVENT_RESIZED
+                return
+            end if
+            event%kind = EVENT_CLOSED
         case (SOURCE_FOLDER)
             if (error == 0 .or. error == ERR_TOO_MANY_CHANGES) then
                 if (error == 0 .and. bytes > 0) then

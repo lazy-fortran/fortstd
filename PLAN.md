@@ -74,7 +74,8 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
 - [x] Programs with a root of their own on Linux, without network and other processes.
 - [ ] Confinement to chosen files, limits through control groups. Examination of macOS and Windows.
 - [x] Connections over TCP, alone and in the queue. Linux, macOS and Windows.
-- [ ] Terminal, names of local connections, encryption.
+- [x] Terminal: single keys and size on Linux, macOS and Windows, programs in a new terminal.
+- [ ] Names of local connections, encryption.
 - [ ] Check in the shared CI that no other repository declares system functions or adds C for them, with a list of
       present exceptions that only gets shorter.
 
@@ -95,7 +96,7 @@ descendants is stopped completely where the ability is reported, a file outside 
 write leaves the old or the new file. fx and fo then pass their own tests on Linux, macOS and Windows, and the time of an
 empty `fo test` does not grow.
 
-## D5: runtime library below fortstd
+## Runtime library below fortstd
 
 [fortrt](https://github.com/lazy-fortran/fortrt) contains what the language itself needs, for all compilers. fortstd
 uses it and keeps everything beyond the language. A function exists in one of the two only.

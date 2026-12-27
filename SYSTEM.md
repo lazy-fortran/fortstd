@@ -3,7 +3,7 @@
 All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
 macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). The module `fortstd_system` contains
 files, folders, clock, random bytes and the search for programs on Linux, macOS, Windows and in the browser. `fortstd_program` starts programs and waits for them, their
-pipes and changed folders on Linux, macOS and Windows, `fortstd_network` connects programs over TCP on the same three. The other groups are design. The order of work is step D5 of
+pipes and changed folders on Linux, macOS and Windows, `fortstd_network` connects programs over TCP and `fortstd_terminal` draws on the terminal on the same three. The other groups are design. The order of work is step D5 of
 [PLAN.md](PLAN.md).
 
 ```text
@@ -52,7 +52,7 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | memory | common memory of two programs |
 | network | connect, listen, accept, send, receive, finish sending, close. In the queue: new connection, receive, send. Planned: names of local connections, encryption |
 | time and chance | date, steady clock, random bytes |
-| terminal | size, single keys |
+| terminal | open for single keys, close, size, write, read. In the queue: keys, change of size. A program in a new terminal, its size |
 
 Starting a program takes one record:
 
@@ -113,6 +113,26 @@ call queue_write(queue, connection, text, tag, status) ! EVENT_WRITTEN
 
 On Windows a connection stays with the first queue it was given to.
 
+`fortstd_terminal` is for programs that draw on the terminal in which they run. Every key arrives at once, as text or as an escape sequence, on Windows too:
+
+```fortran
+call terminal_open(terminal, status)                   ! STD_ERR_NOT_FOUND without one
+call terminal_size(terminal, size, status)             ! size%columns, size%rows, pixels if known
+call terminal_write(terminal, text, status)
+call terminal_read(terminal, text, resized, status, limit)
+call queue_read(queue, terminal, tag, status)          ! or EVENT_DATA and EVENT_RESIZED
+call terminal_close(terminal, status)                  ! the former mode returns, also at the end of the program
+```
+
+The other side is a program that shows terminals. It starts a program with `new_terminal`, which holds the size, reads the screen from `run%output` and
+writes keys to `run%input`:
+
+```fortran
+job%new_terminal = terminal_size_t(columns=80, rows=24)
+call program_start(run, job, status)
+call program_resize(run, terminal_size_t(columns=100, rows=30), status)
+```
+
 `fortstd_parallel` runs a loop in threads that start with it and end with it:
 
 ```fortran
@@ -169,6 +189,7 @@ FortOS enforces `access` and `limits` always. The other systems enforce what the
 | stop all descendants | process group and tree of processes. A descendant that leaves both is missed until control groups are used | process group and tree of processes | yes, job object | no | yes |
 | wait for all sources at one place | `poll` | `poll` | completion port | events | queue |
 | connections | yes | yes | yes | no | yes |
+| terminal | yes | yes | from Windows 10 1809 | no | later |
 | watch folders | `inotify` | file events | change notice | no | yes |
 | confine files | Landlock: opening, changing, executing. Metadata stay readable | `sandbox-exec`, which Apple marks as deprecated, otherwise a virtual machine | to be examined | always | always |
 | block the network | network namespace or system call filter | `sandbox-exec` | to be examined | no | always |
@@ -199,6 +220,8 @@ Untrusted programs run on macOS in a virtual machine with the hypervisor of the 
 src/system/fortstd_system.F90      files, folders, clock
 src/system/fortstd_program.F90     programs and waiting
 src/system/fortstd_parallel.F90    loops in threads
+src/system/fortstd_network.F90     connections
+src/system/fortstd_terminal.F90    terminal
 src/system/fortstd_*_types.f90
 src/system/<system>/*.F90          posix, windows and none, same procedure names
 test/system/                       one set of tests for all
@@ -216,6 +239,11 @@ test/system/                       one set of tests for all
   caller holds open, and never reads or writes by Fortran, since another thread may have held a lock of the Fortran library. Between the start of a program and its entry in the list of the guard are a few microseconds without this protection.
 - A program with `root` starts through two copies of the caller. The first one enters new namespaces for users, files, network, messages and processes, the second one is
   process 1 in them. Linux ends all others with process 1. A program started by process 1 instead of being it can still end itself with a signal.
+- macOS gives a new terminal to a program only if the program itself opens it. So a copy of the caller opens it and becomes the program through `posix_spawn`
+  with the flag for replacing the caller. `poll` of macOS does not know `/dev/tty`, so the terminal is opened by its own name.
+- A signal that ends a program leaves its terminal in the mode for single keys. `system_catch_stop` helps against the usual one.
+- The console of Windows translates keys to escape sequences itself. Its handle is no source for the completion port, so a thread of the system reports
+  new keys. Before Windows 11 24H2 the output of a program in a new terminal has no end, only the program has.
 - Restrictions by `access` are set up in the same way, by the copy that then becomes the requested program.
 - Open files are not passed on: `POSIX_SPAWN_CLOEXEC_DEFAULT` on macOS, a list of handles on Windows. On Linux fortstd marks its own files, and a file that
   foreign C code opened without the mark is passed on until the starter closes it.

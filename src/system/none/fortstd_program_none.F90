@@ -13,11 +13,12 @@ module fortstd_program_none
     use iso_fortran_env, only: int64
     use fortstd_program_types
     use fortstd_string, only: string_list_t
+    use fortstd_terminal_types, only: terminal_size_t
     implicit none
     private
 
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
-        jobs_environment, jobs_replace
+        jobs_environment, jobs_replace, jobs_resize
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
     public :: own_input
 
@@ -75,6 +76,12 @@ contains
         integer(int64), intent(in) :: file
         e = 0
     end function jobs_let_go
+
+    integer(c_int) function jobs_resize(run, size) result(e)
+        type(program_t), intent(in) :: run
+        type(terminal_size_t), intent(in) :: size
+        e = MISSING
+    end function jobs_resize
 
     subroutine jobs_release(run)
         type(program_t), intent(inout) :: run

@@ -10,9 +10,11 @@ module fortstd_program_posix
     use fortstd_string, only: string_list_t
     use fortstd_system_types, only: NO_HANDLE
     use fortstd_host_posix, only: host_close, last_error
-    use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end, &
+    use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end, duplicate, &
         pollfd_t, c_poll, milliseconds, POLLIN, POLLOUT
     use fortstd_network_posix, only: net_accept
+    use fortstd_terminal_posix, only: term_create, term_set_size, term_resized
+    use fortstd_terminal_types, only: terminal_size_t
     use fortstd_network_types, only: NET_LATE
 #ifdef FORTSTD_LINUX
     use fortstd_box_posix, only: box_start, box_report
@@ -26,12 +28,12 @@ module fortstd_program_posix
     private
 
     public :: jobs_start, jobs_collect, jobs_stop, jobs_release, jobs_measure, jobs_hold, jobs_let_go, &
-        jobs_environment, jobs_replace
+        jobs_environment, jobs_replace, jobs_resize
     public :: queue_make, queue_add, queue_take, queue_drop, queue_destroy, queue_signal
     public :: own_input
 
     integer, parameter :: READ_END = 1, WRITE_END = 2
-    integer(c_int), parameter :: EPERM = 1, ESRCH = 3, EINTR = 4, ECHILD = 10, EINVAL = 22, EPIPE = 32
+    integer(c_int), parameter :: EPERM = 1, ESRCH = 3, EINTR = 4, EIO = 5, ECHILD = 10, EINVAL = 22, EPIPE = 32
     integer(c_int), parameter :: SIGKILL = 9, SIGPIPE = 13, SIGTERM = 15
     integer(c_int), parameter :: O_RDWR = 2
     integer(c_int), parameter :: SEEK_START = 0
@@ -48,7 +50,7 @@ module fortstd_program_posix
 #ifdef FORTSTD_MACOS
     integer(c_int), parameter :: EAGAIN = 35, WNOWAIT = 32
     integer(c_int), parameter :: SIGSTOP = 17
-    integer(c_short), parameter :: SPAWN_SESSION = 1024, SPAWN_CLOSE_OTHERS = 16384
+    integer(c_short), parameter :: SPAWN_SESSION = 1024, SPAWN_CLOSE_OTHERS = 16384, SPAWN_INSTEAD = 64
     integer(c_int16_t), parameter :: EVFILT_PROC = -5, EV_ADD = 1
     integer(c_int32_t), parameter :: NOTE_EXIT = -2147483647 - 1
     integer(int64), parameter :: MEMORY_UNIT = 1
@@ -273,6 +275,29 @@ module fortstd_program_posix
 #endif
 
 #ifdef FORTSTD_MACOS
+        ! declared as in fortstd_guard_posix
+        function c_fork() bind(C, name='fork') result(pid)
+            import :: c_int
+            integer(c_int) :: pid
+        end function c_fork
+
+        function c_setsid() bind(C, name='setsid') result(session)
+            import :: c_int
+            integer(c_int) :: session
+        end function c_setsid
+
+        subroutine c_exit(code) bind(C, name='_exit')
+            import :: c_int
+            integer(c_int), value :: code
+        end subroutine c_exit
+
+        function c_open(path, flags, mode) bind(C, name='open') result(fd)
+            import :: c_int, c_char
+            character(kind=c_char), intent(in) :: path(*)
+            integer(c_int), value :: flags, mode
+            integer(c_int) :: fd
+        end function c_open
+
         function c_actions_inherit(actions, fd) bind(C, name='posix_spawn_file_actions_addinherit_np') &
                 result(e)
             import :: c_int, c_int64_t
@@ -396,14 +421,26 @@ contains
         character(kind=c_char), allocatable, target :: argument_text(:), environment_text(:)
         type(c_ptr), allocatable, target :: arguments(:), environment(:)
         type(c_ptr) :: passed
-        integer(c_int) :: ends(2, 3), pid, rc
+        character(len=:), allocatable :: terminal_name
+        integer(c_int) :: ends(2, 3), pid, rc, terminal, given
         integer(c_short) :: flags
 
         ends = -1
+        terminal = -1
+        given = -1
         e = 0
-        if (job%input%kind == STREAM_PIPE) call keep(e, make_pipe(ends(:, 1)))
-        if (job%output%kind == STREAM_PIPE) call keep(e, make_pipe(ends(:, 2)))
-        if (job%error%kind == STREAM_PIPE) call keep(e, make_pipe(ends(:, 3)))
+        if (allocated(job%new_terminal)) then
+            e = term_create(job%new_terminal, terminal, given, terminal_name)
+            if (e == 0) then
+                ends(WRITE_END, 1) = duplicate(terminal)
+                ends(READ_END, 2) = duplicate(terminal)
+                if (min(ends(WRITE_END, 1), ends(READ_END, 2)) < 0) e = last_error()
+            end if
+        else
+            if (job%input%kind == STREAM_PIPE) call keep(e, make_pipe(ends(:, 1)))
+            if (job%output%kind == STREAM_PIPE) call keep(e, make_pipe(ends(:, 2)))
+            if (job%error%kind == STREAM_PIPE) call keep(e, make_pipe(ends(:, 3)))
+        end if
         if (e /= 0) then
             call close_all()
             return
@@ -429,9 +466,17 @@ contains
         attributes = 0
         rc = c_actions_init(actions)
         rc = c_attributes_init(attributes)
-        call lead(job%input, 0_c_int, ends(READ_END, 1))
-        call lead(job%output, 1_c_int, ends(WRITE_END, 2))
-        call lead(job%error, 2_c_int, ends(WRITE_END, 3))
+        if (allocated(job%new_terminal)) then
+            ! The first terminal that the first program of a session opens
+            ! becomes that of the session.
+            call keep(e, c_actions_open(actions, 0_c_int, terminal_name // c_null_char, O_RDWR, 0_c_int))
+            call keep(e, c_actions_dup2(actions, 0_c_int, 1_c_int))
+            call keep(e, c_actions_dup2(actions, 0_c_int, 2_c_int))
+        else
+            call lead(job%input, 0_c_int, ends(READ_END, 1))
+            call lead(job%output, 1_c_int, ends(WRITE_END, 2))
+            call lead(job%error, 2_c_int, ends(WRITE_END, 3))
+        end if
         if (job%folder%handle /= NO_HANDLE) &
             call keep(e, c_actions_folder(actions, int(job%folder%handle, c_int)))
 
@@ -449,10 +494,22 @@ contains
 #ifdef FORTSTD_MACOS
         flags = ior(flags, SPAWN_CLOSE_OTHERS)
 #endif
+#ifdef FORTSTD_MACOS
+        if (terminal >= 0) flags = ior(iand(flags, not(SPAWN_SESSION)), SPAWN_INSTEAD)
+#endif
         call keep(e, c_attributes_flags(attributes, flags))
 
         run%started = time_steady()
+#ifdef FORTSTD_MACOS
+        if (e == 0 .and. terminal >= 0) then
+            e = spawn_in_terminal(pid, job%program // c_null_char, terminal_name // c_null_char, actions, &
+                attributes, arguments, passed)
+        else if (e == 0) then
+            e = c_spawn(pid, job%program // c_null_char, actions, attributes, arguments, passed)
+        end if
+#else
         if (e == 0) e = c_spawn(pid, job%program // c_null_char, actions, attributes, arguments, passed)
+#endif
         rc = c_actions_destroy(actions)
         rc = c_attributes_destroy(attributes)
         if (e /= 0) then
@@ -479,7 +536,9 @@ contains
             call close_fd(ends(READ_END, 1))
             call close_fd(ends(WRITE_END, 2))
             call close_fd(ends(WRITE_END, 3))
+            call close_fd(given)
             run%handle = pid
+            run%terminal = terminal
             run%input%handle = ends(WRITE_END, 1)
             run%output%handle = ends(READ_END, 2)
             run%error%handle = ends(READ_END, 3)
@@ -539,6 +598,8 @@ contains
 
         subroutine close_all()
             integer :: i, j
+            call close_fd(terminal)
+            call close_fd(given)
             do j = 1, 3
                 do i = 1, 2
                     call close_fd(ends(i, j))
@@ -571,6 +632,54 @@ contains
             end select
         end subroutine lead
     end function jobs_start
+
+#ifdef FORTSTD_MACOS
+    integer(c_int) function spawn_in_terminal(pid, program, terminal, actions, attributes, arguments, &
+            environment) result(e)
+        !! macOS makes a terminal that of a session only if a running program of
+        !! the session opens it. So a copy of the caller does that and then
+        !! becomes the program. It calls the C library only, since another
+        !! thread may have held a lock of the Fortran library.
+        integer(c_int), intent(out) :: pid
+        character(kind=c_char), intent(in) :: program(*), terminal(*)
+        integer(c_int64_t), intent(in) :: actions(*), attributes(*)
+        type(c_ptr), intent(in) :: arguments(*)
+        type(c_ptr), intent(in) :: environment
+        integer(c_int) :: failed(2), other, code
+        character(kind=c_char) :: answer(4)
+        integer(c_int64_t) :: unused(18)
+        integer(c_size_t) :: n
+        pid = -1
+        e = make_pipe(failed)
+        if (e /= 0) return
+        pid = c_fork()
+        if (pid < 0) e = last_error()
+        if (pid == 0) then
+            code = 0
+            if (c_setsid() < 0) code = last_error()
+            if (code == 0) then
+                if (c_open(terminal, O_RDWR, 0_c_int) < 0) code = last_error()
+            end if
+            if (code == 0) code = c_spawn(other, program, actions, attributes, arguments, environment)
+            n = c_write(failed(WRITE_END), transfer(code, answer), 4_c_size_t)
+            call c_exit(127_c_int)
+        end if
+        call close_fd(failed(WRITE_END))
+        if (e == 0) then
+            ! the end of the pipe without a number: it has become the program
+            do
+                n = c_read(failed(READ_END), answer, 4_c_size_t)
+                if (n >= 0) exit
+                if (last_error() /= EINTR) exit
+            end do
+            if (n == 4) then
+                e = transfer(answer, e)
+                n = c_wait4(pid, code, 0_c_int, unused)
+            end if
+        end if
+        call close_fd(failed(READ_END))
+    end function spawn_in_terminal
+#endif
 
     integer(c_int) function end_alert(pid, alert) result(e)
         !! A descriptor that `poll` reports as readable once the program ended.
@@ -731,9 +840,17 @@ contains
         run%usage = now
     end function jobs_measure
 
+    integer(c_int) function jobs_resize(run, size) result(e)
+        type(program_t), intent(in) :: run
+        type(terminal_size_t), intent(in) :: size
+        e = term_set_size(int(run%terminal, c_int), size)
+    end function jobs_resize
+
     subroutine jobs_release(run)
         type(program_t), intent(inout) :: run
         integer(c_int) :: e
+        if (run%terminal /= NO_HANDLE) e = host_close(run%terminal)
+        run%terminal = NO_HANDLE
         if (run%alert /= NO_HANDLE) e = host_close(run%alert)
         run%alert = NO_HANDLE
         if (run%control /= NO_HANDLE) e = host_close(run%control)
@@ -897,7 +1014,10 @@ contains
             if (e == NET_LATE) return           ! the other side has given up
             event%kind = EVENT_CONNECTED
             event%status%system_error = e
-        case (SOURCE_READ)
+        case (SOURCE_RESIZE)
+            call term_resized(fd)
+            event%kind = EVENT_RESIZED
+        case (SOURCE_READ, SOURCE_TERMINAL)
             n = c_read(fd, buffer, int(BLOCK, c_size_t))
             if (n > 0) then
                 event%kind = EVENT_DATA
@@ -910,7 +1030,8 @@ contains
             if (n < 0) then
                 e = last_error()
                 if (e == EAGAIN .or. e == EINTR) return
-                event%status%system_error = e
+                ! so Linux tells the end of a terminal
+                if (e /= EIO) event%status%system_error = e
             end if
             event%kind = EVENT_CLOSED
             call queue_drop(queue, k)
