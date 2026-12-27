@@ -14,6 +14,9 @@ module fortstd_program_posix
         pollfd_t, c_poll, milliseconds, POLLIN, POLLOUT
     use fortstd_network_posix, only: net_accept
     use fortstd_network_types, only: NET_LATE
+#ifdef FORTSTD_LINUX
+    use fortstd_box_posix, only: box_start, box_report
+#endif
     use fortstd_guard_posix, only: guard_add, guard_remove, jobs_hold => guard_hold, jobs_let_go => guard_let_go
     use fortstd_family_posix, only: family_kill, session_end, BRIEF
     use fortstd_system, only: time_steady
@@ -395,7 +398,6 @@ contains
         type(c_ptr) :: passed
         integer(c_int) :: ends(2, 3), pid, rc
         integer(c_short) :: flags
-        integer :: k
 
         ends = -1
         e = 0
@@ -407,6 +409,22 @@ contains
             return
         end if
 
+        if (allocated(job%name)) then
+            call list_of_pointers(job%arguments, job%name, argument_text, arguments)
+        else
+            call list_of_pointers(job%arguments, job%program, argument_text, arguments)
+        end if
+        passed = own_environment()
+        if (allocated(job%environment)) then
+            call list_of_pointers(job%environment, buffer=environment_text, pointers=environment)
+            passed = c_loc(environment(1))
+        end if
+#ifdef FORTSTD_LINUX
+        if (allocated(job%root)) then
+            call start_with_root()
+            return
+        end if
+#endif
         actions = 0
         attributes = 0
         rc = c_actions_init(actions)
@@ -433,12 +451,6 @@ contains
 #endif
         call keep(e, c_attributes_flags(attributes, flags))
 
-        call list_of_pointers(job%arguments, job%program, argument_text, arguments)
-        passed = own_environment()
-        if (allocated(job%environment)) then
-            call list_of_pointers(job%environment, buffer=environment_text, pointers=environment)
-            passed = c_loc(environment(1))
-        end if
         run%started = time_steady()
         if (e == 0) e = c_spawn(pid, job%program // c_null_char, actions, attributes, arguments, passed)
         rc = c_actions_destroy(actions)
@@ -448,19 +460,9 @@ contains
             return
         end if
 
-        call close_fd(ends(READ_END, 1))
-        call close_fd(ends(WRITE_END, 2))
-        call close_fd(ends(WRITE_END, 3))
-        run%handle = pid
         if (.not. job%terminal) run%group = pid
         run%leave_descendants = job%leave_descendants
-        run%input%handle = ends(WRITE_END, 1)
-        run%output%handle = ends(READ_END, 2)
-        run%error%handle = ends(READ_END, 3)
-        do k = 1, 3
-            rc = maxval(ends(:, k))
-            if (rc >= 0) call keep_from_waiting(rc)
-        end do
+        call take_ends()
         e = end_alert(pid, run%alert)
         if (e == 0 .and. .not. job%leave_descendants) e = guard_add(pid, .not. job%terminal)
         if (e /= 0) then
@@ -470,6 +472,70 @@ contains
         end if
 
     contains
+
+        subroutine take_ends()
+            !! The caller keeps its ends of the pipes.
+            integer :: k
+            call close_fd(ends(READ_END, 1))
+            call close_fd(ends(WRITE_END, 2))
+            call close_fd(ends(WRITE_END, 3))
+            run%handle = pid
+            run%input%handle = ends(WRITE_END, 1)
+            run%output%handle = ends(READ_END, 2)
+            run%error%handle = ends(READ_END, 3)
+            do k = 1, 3
+                rc = maxval(ends(:, k))
+                if (rc >= 0) call keep_from_waiting(rc)
+            end do
+        end subroutine take_ends
+
+#ifdef FORTSTD_LINUX
+        subroutine start_with_root()
+            integer(c_int) :: streams(3), report, control
+            character(len=:), allocatable :: inside
+            streams = [source_of(job%input, 0_c_int, ends(READ_END, 1)), &
+                source_of(job%output, 1_c_int, ends(WRITE_END, 2)), &
+                source_of(job%error, 2_c_int, ends(WRITE_END, 3))]
+            if (job%error%kind == STREAM_OUTPUT) streams(3) = streams(2)
+            inside = ''
+            if (allocated(job%root_folder)) inside = job%root_folder
+            run%started = time_steady()
+            e = box_start(job%program, job%root, inside, c_loc(arguments(1)), passed, streams, pid, &
+                report, control)
+            if (e /= 0) then
+                call close_all()
+                return
+            end if
+            run%report = report
+            run%control = control
+            call take_ends()
+            e = end_alert(pid, run%alert)
+            if (e == 0) return
+            call close_fd(control)
+            rc = c_wait4(pid, rc, 0_c_int, signals)
+            call jobs_release(run)
+        end subroutine start_with_root
+
+        integer(c_int) function source_of(stream, own, end) result(fd)
+            type(stream_t), intent(in) :: stream
+            integer(c_int), intent(in) :: own, end
+            integer(c_int64_t) :: position
+            fd = -1
+            select case (stream%kind)
+            case (STREAM_PIPE)
+                fd = end
+            case (STREAM_SAME)
+                fd = own
+            case (STREAM_FILE)
+                fd = int(stream%file%handle, c_int)
+                if (stream%append) then
+                    call write_at_end(fd)
+                else
+                    position = c_lseek(fd, 0_c_int64_t, SEEK_START)
+                end if
+            end select
+        end function source_of
+#endif
 
         subroutine close_all()
             integer :: i, j
@@ -576,7 +642,7 @@ contains
 #ifdef FORTSTD_MACOS
         if (info(4) == 0) return        ! process number
 #endif
-        if (.not. run%leave_descendants) then
+        if (.not. run%leave_descendants .and. run%report == NO_HANDLE) then
             if (run%group /= NO_HANDLE) call session_end(pid, time_steady() - run%started < BRIEF, alone)
             call guard_remove(pid)
         end if
@@ -589,11 +655,21 @@ contains
             e = 0
         end do
         ended = .true.
+#ifdef FORTSTD_LINUX
+        if (run%report /= NO_HANDLE) then
+            call box_report(run%report, status, run%result%cpu_time, run%result%peak_memory, alone)
+            if (.not. alone) run%result%cpu_time = run%usage%cpu_time
+        end if
+#endif
         if (iand(status, 127) == 0) then
             run%result%exit_code = iand(status / 256, 255)
         else
             run%result%exit_code = 128 + iand(status, 127)
             run%result%stopped = .true.
+        end if
+        if (run%report /= NO_HANDLE) then
+            run%result%peak_memory = max(run%result%peak_memory, run%usage%peak_memory)
+            return
         end if
         ! user and system time, each as seconds and microseconds
         run%result%cpu_time = (usage(1) + usage(3)) * 1000000000_int64 + &
@@ -628,6 +704,13 @@ contains
         integer(c_int) :: pid
         pid = int(run%handle, c_int)
         e = 0
+        if (run%report /= NO_HANDLE) then
+            ! its keeper sees the end of the pipe, stops everything and waits for it
+            pid = int(run%control, c_int)
+            call close_fd(pid)
+            run%control = NO_HANDLE
+            return
+        end if
         if (.not. politely .and. .not. run%leave_descendants) call family_kill(pid, family)
         if (run%group /= NO_HANDLE) pid = -pid
         if (c_kill(pid, merge(SIGTERM, SIGKILL, politely)) /= 0) e = last_error()
@@ -643,6 +726,8 @@ contains
         if (e /= 0) return
         now%peak_memory = max(now%peak_memory, run%usage%peak_memory)
         now%written = max(now%written, run%usage%written)
+        now%cpu_time = max(now%cpu_time, run%usage%cpu_time)
+        now%sent = max(now%sent, run%usage%sent)
         run%usage = now
     end function jobs_measure
 
@@ -651,6 +736,10 @@ contains
         integer(c_int) :: e
         if (run%alert /= NO_HANDLE) e = host_close(run%alert)
         run%alert = NO_HANDLE
+        if (run%control /= NO_HANDLE) e = host_close(run%control)
+        run%control = NO_HANDLE
+        if (run%report /= NO_HANDLE) e = host_close(run%report)
+        run%report = NO_HANDLE
     end subroutine jobs_release
 
     ! waiting

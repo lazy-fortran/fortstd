@@ -29,11 +29,14 @@ module fortstd_program_types
         !! caller's environment and working folder where the record has none.
         character(len=:), allocatable :: program    ! a path, or a name that is searched in PATH
         type(string_list_t) :: arguments            ! without the program itself
+        character(len=:), allocatable :: name       ! that the program is told as its own. `program`, if not allocated
         type(string_list_t), allocatable :: environment ! NAME=value. The caller's, if not allocated
         type(folder_t) :: folder                    ! working folder. The caller's, if not open
         type(stream_t) :: input = stream_t(STREAM_NOTHING)
         type(stream_t) :: output = stream_t(STREAM_SAME)
         type(stream_t) :: error = stream_t(STREAM_SAME)
+        character(len=:), allocatable :: root       ! folder that the program sees as `/`, see `program_start`
+        character(len=:), allocatable :: root_folder ! working folder in it
         logical :: terminal = .false.               ! may use the caller's terminal, such as an editor
         logical :: leave_descendants = .false.      ! what it started may outlive it, if the system allows it
     end type job_t
@@ -54,8 +57,11 @@ module fortstd_program_types
         !! What a running program has used so far. 0 where the system does not say.
         integer(int64) :: user_time = 0         ! nanoseconds, of the program without descendants
                                                 ! and without what the system did for it
+        integer(int64) :: cpu_time = 0          ! nanoseconds, of all running processes and of what the system
+                                                ! did for them. Linux adds the children that have ended
         integer(int64) :: peak_memory = 0       ! bytes, highest use of each running process, added up
-        integer(int64) :: written = 0           ! bytes, by all running processes
+        integer(int64) :: written = 0           ! bytes, by all running processes to disks
+        integer(int64) :: sent = 0              ! bytes, by all of them to files and pipes of any kind. Linux only
         integer :: blocked = 0                  ! number of a process that waits for a disk or a
                                                 ! network drive and cannot be stopped before
     end type program_usage_t
@@ -66,6 +72,7 @@ module fortstd_program_types
         integer(int64) :: group = NO_HANDLE     ! what stops the descendants too
         integer(int64) :: alert = NO_HANDLE     ! becomes ready at the end
         integer(int64) :: started = 0
+        integer(int64) :: report = NO_HANDLE, control = NO_HANDLE   ! of a program with a root of its own
         type(pipe_t) :: input, output, error
         logical :: ended = .false., stopping = .false., leave_descendants = .false.
         type(program_result_t) :: result

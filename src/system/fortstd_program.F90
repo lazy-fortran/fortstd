@@ -66,6 +66,13 @@ contains
         !! `run%error`. The program and its descendants end with `program_close`
         !! and with the caller, however that ends, unless the job lets them
         !! outlive it.
+        !!
+        !! With `job%root` the program sees this folder as `/`. `program` and
+        !! `root_folder` are names in it. The program is user 0 there, finds
+        !! /dev/null, zero, full, random and urandom, no other file, no other
+        !! process and no network, and all it started ends with it. The kernel
+        !! of the system is shared, so this is no protection against a program
+        !! that attacks it. STD_ERR_UNSUPPORTED without CAN_CONFINE.
         type(program_t), intent(out) :: run
         type(job_t), intent(in) :: job
         type(status_t), intent(out) :: status
@@ -101,6 +108,12 @@ contains
             return
         end if
         if (.not. usable(job%program, action, status)) return
+        if (allocated(job%name)) then
+            if (index(job%name, c_null_char) > 0) then
+                status = status_fail(STD_ERR_ARGUMENT, action // ' ' // job%program // ': NUL in its name')
+                return
+            end if
+        end if
         do k = 1, job%arguments%n
             if (index(job%arguments%items(k)%s, c_null_char) > 0) &
                 status = status_fail(STD_ERR_ARGUMENT, action // ' ' // job%program // ': NUL in an argument')
@@ -113,6 +126,22 @@ contains
         end if
         if (.not. status%ok()) return
         found = job
+        if (allocated(job%root)) then
+            if (.not. system_can(CAN_CONFINE)) then
+                status = status_fail(STD_ERR_UNSUPPORTED, action // ' ' // job%program // &
+                    ': this system cannot give a program a root of its own')
+                return
+            end if
+            if (.not. usable(job%root, action, status)) return
+            if (allocated(job%root_folder)) then
+                if (index(job%root_folder, c_null_char) > 0) &
+                    status = status_fail(STD_ERR_ARGUMENT, action // ' ' // job%program // ': NUL in the folder')
+            end if
+            if (job%terminal .or. job%leave_descendants .or. job%folder%handle /= NO_HANDLE) &
+                status = status_fail(STD_ERR_ARGUMENT, action // ' ' // job%program // &
+                ': with a root there is no terminal, no other folder and nothing that stays')
+            return
+        end if
         call program_find(job%program, found%program, status)
         if (.not. status%ok()) return
         if (job%folder%handle /= NO_HANDLE .and. .not. is_absolute(found%program)) then
