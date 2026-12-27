@@ -439,7 +439,7 @@ contains
     subroutine test_arguments()
         character(len=20) :: given(9)
         integer :: lengths(9), k
-        type(job_t) :: job
+        type(job_t) :: job, shell
         type(program_result_t) :: result
         character(len=:), allocatable :: output, expected
         given = [character(len=20) :: '', 'a b', 'ends blank ', 'q"uo"te', 'back\', 'b\"', 'c d\\', '%PATH% $HOME *', UMLAUT]
@@ -454,10 +454,10 @@ contains
         call test_assert_equal_str(suite, expected, plain(output), 'arguments arrive unchanged')
         if (system_name() /= 'windows') return
         ! cmd looks for its options in its own name too
-        job = job_t(program='cmd')
-        call job%arguments%push('/c')
-        call job%arguments%push('echo it')
-        call program_run(job, result, st, output=output)
+        shell%program = 'cmd'
+        call shell%arguments%push('/c')
+        call shell%arguments%push('echo it')
+        call program_run(shell, result, st, output=output)
         call test_assert_equal_str(suite, 'it' // new_line('a'), plain(output), 'the system''s own shell')
     end subroutine test_arguments
 
