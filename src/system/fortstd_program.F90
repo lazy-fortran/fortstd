@@ -10,6 +10,7 @@ module fortstd_program
     use fortstd_system
     use fortstd_system_types, only: NO_HANDLE
     use fortstd_program_types
+    use fortstd_network_types, only: connection_t, listener_t
     use fortstd_host
     ! As in fortstd_host, one of the three has contents.
     use fortstd_program_posix
@@ -20,16 +21,24 @@ module fortstd_program
 
     public :: STREAM_NOTHING, STREAM_SAME, STREAM_FILE, STREAM_PIPE, STREAM_OUTPUT
     public :: EVENT_NONE, EVENT_DATA, EVENT_CLOSED, EVENT_WRITTEN, EVENT_ENDED, EVENT_WOKEN, &
-        EVENT_CHANGED, EVENT_REMOVED, EVENT_RESCAN
+        EVENT_CHANGED, EVENT_REMOVED, EVENT_RESCAN, EVENT_CONNECTED
     public :: stream_t, job_t, pipe_t, program_t, program_result_t, program_usage_t, event_t, queue_t
 
     public :: program_start, program_result, program_stop, program_close, program_run, program_usage, &
         program_hold, program_let_go, program_replace, pipe_close
-    public :: queue_open, queue_close, queue_read, queue_write, queue_program, queue_folder, &
+    public :: queue_open, queue_close, queue_read, queue_write, queue_accept, queue_program, queue_folder, &
         queue_remove, queue_wait, queue_wake
     public :: environment_copy, environment_set, program_arguments, input_read
 
     integer(int64), parameter :: LONGEST = 2_int64**62     ! 146 years, so that no deadline overflows
+
+    interface queue_read
+        module procedure read_pipe, read_connection
+    end interface queue_read
+
+    interface queue_write
+        module procedure write_pipe, write_connection
+    end interface queue_write
 
     type :: text_t
         character(len=:), allocatable :: buffer
@@ -384,7 +393,7 @@ contains
         call report(status, e, action)
     end subroutine add_source
 
-    subroutine queue_read(queue, pipe, tag, status)
+    subroutine read_pipe(queue, pipe, tag, status)
         !! Everything that arrives comes as EVENT_DATA, the end as EVENT_CLOSED.
         !! At most one block of 64 KiB is read ahead, so a program that writes
         !! faster than its events are taken waits at its full pipe.
@@ -397,9 +406,23 @@ contains
         source%tag = tag
         source%handle = pipe%handle
         call add_source(queue, source, 'read', status)
-    end subroutine queue_read
+    end subroutine read_pipe
 
-    subroutine queue_write(queue, pipe, text, tag, status)
+    subroutine read_connection(queue, connection, tag, status)
+        !! As for a pipe. The other side then waits before it sends more.
+        type(queue_t), intent(inout) :: queue
+        type(connection_t), intent(in) :: connection
+        integer, intent(in) :: tag
+        type(status_t), intent(out) :: status
+        type(source_t) :: source
+        source%kind = SOURCE_READ
+        source%tag = tag
+        source%handle = connection%handle
+        source%network = .true.
+        call add_source(queue, source, 'receive', status)
+    end subroutine read_connection
+
+    subroutine write_pipe(queue, pipe, text, tag, status)
         !! EVENT_WRITTEN reports that all of `text` was taken, EVENT_CLOSED that
         !! the program stopped reading. Only then a pipe takes the next text.
         type(queue_t), intent(inout) :: queue
@@ -413,7 +436,40 @@ contains
         source%handle = pipe%handle
         source%text = text
         call add_source(queue, source, 'write', status)
-    end subroutine queue_write
+    end subroutine write_pipe
+
+    subroutine write_connection(queue, connection, text, tag, status)
+        !! EVENT_WRITTEN reports that the system has taken all of `text`,
+        !! EVENT_CLOSED that the connection is broken.
+        type(queue_t), intent(inout) :: queue
+        type(connection_t), intent(in) :: connection
+        character(*), intent(in) :: text
+        integer, intent(in) :: tag
+        type(status_t), intent(out) :: status
+        type(source_t) :: source
+        source%kind = SOURCE_WRITE
+        source%tag = tag
+        source%handle = connection%handle
+        source%text = text
+        source%network = .true.
+        call add_source(queue, source, 'send', status)
+    end subroutine write_connection
+
+    subroutine queue_accept(queue, listener, tag, status)
+        !! Every new connection comes as EVENT_CONNECTED in `event%connection`,
+        !! which the caller closes. If the system could not give one, for example
+        !! because the program has too many files open, `event%status` says why.
+        type(queue_t), intent(inout) :: queue
+        type(listener_t), intent(in) :: listener
+        integer, intent(in) :: tag
+        type(status_t), intent(out) :: status
+        type(source_t) :: source
+        source%kind = SOURCE_ACCEPT
+        source%tag = tag
+        source%handle = listener%handle
+        source%network = .true.
+        call add_source(queue, source, 'accept', status)
+    end subroutine queue_accept
 
     subroutine queue_program(queue, run, tag, status)
         !! The end of the program comes as EVENT_ENDED. Then `program_result`

@@ -1543,7 +1543,7 @@ contains
         integer, intent(in) :: ability
         host_can = any(ability == [CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_MAP_FILES])
 #ifndef FORTSTD_WEB
-        host_can = host_can .or. ability == CAN_START_PROGRAMS
+        host_can = host_can .or. ability == CAN_START_PROGRAMS .or. ability == CAN_USE_NETWORK
 #ifdef FORTSTD_LINUX
         host_can = host_can .or. ability == CAN_SYNC_DISK
 #endif

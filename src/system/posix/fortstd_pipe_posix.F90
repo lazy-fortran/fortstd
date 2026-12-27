@@ -10,6 +10,9 @@ module fortstd_pipe_posix
     private
 
     public :: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end
+    public :: pollfd_t, c_poll, milliseconds, POLLIN, POLLOUT
+
+    integer(c_short), parameter :: POLLIN = 1, POLLOUT = 4
 
     integer(c_int), parameter :: F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, FD_CLOEXEC = 1
 #ifdef FORTSTD_LINUX
@@ -19,7 +22,20 @@ module fortstd_pipe_posix
     integer(c_int), parameter :: O_NONBLOCK = 4, O_APPEND = 8, F_SETNOSIGPIPE = 73
 #endif
 
+    type, bind(C) :: pollfd_t
+        integer(c_int) :: fd = -1
+        integer(c_short) :: events = 0, revents = 0
+    end type pollfd_t
+
     interface
+        function c_poll(fds, n, timeout) bind(C, name='poll') result(rc)
+            import :: c_int, c_long, pollfd_t
+            type(pollfd_t), intent(inout) :: fds(*)
+            integer(c_long), value :: n
+            integer(c_int), value :: timeout
+            integer(c_int) :: rc
+        end function c_poll
+
 #ifdef FORTSTD_LINUX
         function c_pipe(fds, flags) bind(C, name='pipe2') result(rc)
             import :: c_int
@@ -85,6 +101,14 @@ contains
 #endif
         if (e /= 0) fds = -1
     end function make_pipe
+
+    pure integer(c_int) function milliseconds(time)
+        !! At least `time` nanoseconds, or -1 to wait without a limit.
+        integer(int64), intent(in) :: time
+        milliseconds = -1
+        if (time >= 0) milliseconds = int(min(time / 1000000 + merge(1, 0, modulo(time, 1000000_int64) > 0), &
+            2147483647_int64), c_int)
+    end function milliseconds
 
     subroutine close_fd(fd)
         integer(c_int), intent(inout) :: fd

@@ -10,6 +10,7 @@ module fortstd_program_windows
     use fortstd_string, only: string_list_t, to_lower, to_upper
     use fortstd_system_types, only: NO_HANDLE, file_info_t, folder_t, KIND_FOLDER
     use fortstd_host_windows, only: host_close, host_info, wide, narrow
+    use fortstd_network_windows, only: net_accept_begin, net_accept_end, net_close
     implicit none
     private
 
@@ -30,7 +31,7 @@ module fortstd_program_windows
     integer(DW), parameter :: KILL_ON_CLOSE = int(z'2000', DW)
     integer(c_int), parameter :: JOB_ACCOUNTING = 1, JOB_TRANSFERS = 8, JOB_LIMITS = 9
     integer(DW), parameter :: ERR_ACCESS_DENIED = 5, ERR_INVALID_PARAMETER = 87, ERR_BROKEN_PIPE = 109, &
-        ERR_NO_DATA = 232, ERR_NOT_CONNECTED = 233, ERR_ABORTED = 995, ERR_PENDING = 997
+        ERR_NO_DATA = 232, ERR_NOT_CONNECTED = 233, ERR_ABORTED = 995, ERR_PENDING = 997, ERR_GIVEN_UP = 64
     integer(DW), parameter :: LIST_FOLDER = 1, FOLDER_ITSELF = int(z'2000000', DW), &
         NAME_SIZE_TIME = 1 + 2 + 8 + 16, ATTRIBUTES_SECURITY = 4 + 256, ERR_TOO_MANY_CHANGES = 1022
     integer(DW), parameter :: STOPPED_CODE = 137        ! as of a killed program in a shell
@@ -58,6 +59,7 @@ module fortstd_program_windows
         type(notice_t) :: notice
         integer(HND) :: wait = 0
         integer(DW) :: error = 0
+        integer(int64) :: accepted = NO_HANDLE
         character(kind=c_char) :: buffer(BLOCK)
     end type operation_t
 
@@ -880,6 +882,11 @@ contains
         integer(int64) :: n, i
         op%position = overlapped_t()
         op%error = 0
+        if (source%kind == SOURCE_ACCEPT) then
+            op%error = net_accept_begin(source%handle, op%accepted, c_loc(op%buffer), c_loc(op%position))
+            if (op%error /= 0) ok = w_post(port, 0_DW, 0_c_intptr_t, c_loc(op%position))
+            return
+        end if
         if (source%kind == SOURCE_FOLDER) then
             ok = w_read_changes(int(source%handle, HND), c_loc(op%buffer), int(BLOCK, DW), &
                 merge(1_c_int, 0_c_int, source%below), &
@@ -987,8 +994,21 @@ contains
             handle = int(queue%sources(k)%handle, HND)
             call drop_handle(handle)
             if (error == ERR_ACCESS_DENIED) error = 0       ! the folder was removed
-        case (SOURCE_READ)
+        case (SOURCE_ACCEPT)
+            if (error == 0) error = net_accept_end(queue%sources(k)%handle, op%accepted)
             if (error == 0) then
+                event%connection%handle = op%accepted
+                op%accepted = NO_HANDLE
+            end if
+            if (op%accepted /= NO_HANDLE) ok = net_close(op%accepted)
+            op%accepted = NO_HANDLE
+            call begin(int(queue%handle, HND), queue%sources(k), op)
+            if (error == ERR_GIVEN_UP) return       ! the other side
+            event%kind = EVENT_CONNECTED
+            event%status%system_error = error
+            return
+        case (SOURCE_READ)
+            if (error == 0 .and. .not. (queue%sources(k)%network .and. bytes == 0)) then
                 if (bytes > 0) then
                     event%kind = EVENT_DATA
                     allocate (character(len=bytes) :: event%text)
@@ -1102,10 +1122,12 @@ contains
         type(queue_t), intent(inout) :: queue
         type(c_ptr), intent(in) :: token
         type(operation_t), pointer :: op
+        integer(c_int) :: ok
         integer :: k
         do k = 1, queue%n_retired
             if (.not. c_associated(queue%retired(k)%operation, token)) cycle
             call c_f_pointer(token, op)
+            if (op%accepted /= NO_HANDLE) ok = net_close(op%accepted)
             deallocate (op)
             queue%retired(k) = queue%retired(queue%n_retired)
             queue%n_retired = queue%n_retired - 1

@@ -1,0 +1,305 @@
+program test_network
+    !! Both ends of every connection are in this program. The numbers of ports
+    !! and addresses are read by the system itself, so an error in them shows.
+    use iso_fortran_env, only: int64
+    use fortstd_network
+    use fortstd_program
+    use fortstd_status
+    use fortstd_string, only: string_list_t
+    use fortstd_system, only: time_steady, time_sleep, program_own, system_can, CAN_USE_NETWORK
+    use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
+        test_assert, test_assert_equal_str
+    implicit none
+
+    integer(int64), parameter :: SECOND = 1000000000_int64
+    type(status_t) :: status
+    type(test_suite_t) :: suite
+    type(string_list_t) :: arguments
+
+    call program_arguments(arguments)
+    if (arguments%n > 0) then
+        call time_sleep(20 * SECOND)        ! as the started program
+        stop
+    end if
+    call test_suite_init(suite, 'network')
+    if (.not. system_can(CAN_USE_NETWORK)) stop
+    call talk('127.0.0.1', '127.0.0.1')
+    call talk('localhost', '127.0.0.1')
+    call talk('127.0.0.1', '')
+    call limits()
+    call failures()
+    call large_text()
+    call many_at_once()
+    call ends()
+    call started_program()
+    call test_suite_summary(suite)
+    call test_suite_exit(suite)
+
+contains
+
+    subroutine good(status, what)
+        type(status_t), intent(in) :: status
+        character(*), intent(in) :: what
+        if (status%ok()) then
+            call check(.true., what)
+        else
+            call test_assert(suite, .false., what, status%message)
+        end if
+    end subroutine good
+
+    subroutine check(is_right, what)
+        logical, intent(in) :: is_right
+        character(*), intent(in) :: what
+        call test_assert(suite, is_right, what)
+    end subroutine check
+
+    subroutine check_equal(actual, expected, what)
+        character(*), intent(in) :: actual, expected, what
+        call test_assert_equal_str(suite, expected, actual, what)
+    end subroutine check_equal
+
+    subroutine open_pair(listener, here, there)
+        type(listener_t), intent(out) :: listener
+        type(connection_t), intent(out) :: here, there
+        call network_listen(listener, 0, status)
+        call good(status, 'listen')
+        call network_connect(here, '127.0.0.1', listener%port, status, 5 * SECOND)
+        call good(status, 'connect')
+        call network_accept(there, listener, status, 5 * SECOND)
+        call good(status, 'accept')
+    end subroutine open_pair
+
+    subroutine close_all(listener, here, there)
+        type(listener_t), intent(inout) :: listener
+        type(connection_t), intent(inout) :: here, there
+        call network_close(here, status)
+        call good(status, 'close one end')
+        call network_close(there, status)
+        call good(status, 'close the other end')
+        call network_close(listener, status)
+        call good(status, 'close the listener')
+    end subroutine close_all
+
+    subroutine talk(host, address)
+        character(*), intent(in) :: host, address
+        type(listener_t) :: listener
+        type(connection_t) :: here, there
+        character(len=:), allocatable :: text
+        call network_listen(listener, 0, status, address=address)
+        call good(status, 'listen at "' // address // '"')
+        call check(listener%port > 0, 'a free port is found')
+        call network_connect(here, host, listener%port, status, 5 * SECOND)
+        call good(status, 'connect to ' // host)
+        call network_accept(there, listener, status, 5 * SECOND)
+        call good(status, 'accept')
+        call network_send(here, 'question ', status)
+        call good(status, 'send')
+        call network_receive(there, text, status, 5 * SECOND)
+        call good(status, 'receive')
+        call check_equal(text, 'question ', 'the text arrives with its last blank')
+        call network_send(there, 'answer' // achar(0) // achar(255), status)
+        call network_receive(here, text, status, 5 * SECOND)
+        call check_equal(text, 'answer' // achar(0) // achar(255), 'the answer arrives with all bytes')
+        call close_all(listener, here, there)
+    end subroutine talk
+
+    subroutine limits()
+        type(listener_t) :: listener
+        type(connection_t) :: here, there, nobody
+        character(len=:), allocatable :: text
+        integer(int64) :: start, passed
+        call open_pair(listener, here, there)
+        start = time_steady()
+        call network_accept(nobody, listener, status, SECOND / 10)
+        passed = time_steady() - start
+        call check(status%code == STD_ERR_BUSY, 'accept ends at its limit')
+        call check(passed >= SECOND / 10 .and. passed < 3 * SECOND, 'after the given time')
+        start = time_steady()
+        call network_receive(here, text, status, SECOND / 10)
+        passed = time_steady() - start
+        call check(status%code == STD_ERR_BUSY .and. len(text) == 0, 'receive ends at its limit')
+        call check(passed >= SECOND / 10 .and. passed < 3 * SECOND, 'after the given time')
+        call network_send(here, repeat('x', 100000000), status, SECOND / 10)
+        call check(status%code == STD_ERR_BUSY, 'send ends at its limit if nobody receives')
+        call close_all(listener, here, there)
+    end subroutine limits
+
+    subroutine failures()
+        type(listener_t) :: listener, rival
+        type(connection_t) :: connection
+        character(len=:), allocatable :: text
+        integer :: port
+        call network_listen(listener, 0, status)
+        port = listener%port
+        call network_listen(rival, port, status)
+        call check(.not. status%ok(), 'a port belongs to one listener')
+        call network_close(listener, status)
+        call network_connect(connection, '127.0.0.1', port, status, 5 * SECOND)
+        call check(status%code == STD_ERR_IO .and. status%system_error > 0, 'nobody listens: refused by the system')
+        call network_connect(connection, 'no-such-name.invalid', 80, status, 5 * SECOND)
+        call check(status%code == STD_ERR_NOT_FOUND, 'a name without address')
+        call network_connect(connection, '127.0.0.1', 65536, status)
+        call check(status%code == STD_ERR_ARGUMENT, 'no such port')
+        call network_connect(connection, '127.0.0.1' // achar(0) // 'x', port, status)
+        call check(status%code == STD_ERR_ARGUMENT, 'NUL in a name')
+        call network_receive(connection, text, status)
+        call check(status%code == STD_ERR_ARGUMENT, 'receive without a connection')
+    end subroutine failures
+
+    subroutine large_text()
+        !! More than the system holds, so both ends have to take turns.
+        integer, parameter :: N = 20000000
+        type(listener_t) :: listener
+        type(connection_t) :: here, there
+        type(queue_t) :: queue
+        type(event_t) :: event
+        character(len=:), allocatable :: text, got
+        integer :: k, at
+        call open_pair(listener, here, there)
+        allocate (character(len=N) :: text, got)
+        do k = 1, N
+            text(k:k) = achar(modulo(k / 251 + 7 * k, 256))
+        end do
+        call queue_open(queue, status)
+        call queue_write(queue, here, text, 1, status)
+        call good(status, 'send by a queue')
+        call queue_read(queue, there, 2, status)
+        call good(status, 'receive by a queue')
+        at = 0
+        do
+            call queue_wait(queue, event, status, 20 * SECOND)
+            if (event%kind == EVENT_NONE .or. .not. status%ok()) exit
+            if (event%kind == EVENT_CLOSED) exit
+            if (event%kind == EVENT_WRITTEN) then
+                call check(event%tag == 1, 'the sender is told')
+                call network_finish(here, status)
+                call good(status, 'finish')
+            end if
+            if (event%kind /= EVENT_DATA) cycle
+            if (at + len(event%text) <= N) got(at + 1:at + len(event%text)) = event%text
+            at = at + len(event%text)
+        end do
+        call check(event%kind == EVENT_CLOSED .and. event%tag == 2 .and. event%status%ok(), &
+            'the end arrives behind the text')
+        call check(at == N, 'as many bytes as were sent')
+        call check(got == text, 'the same bytes in the same order')
+        call network_send(there, 'thanks', status)
+        call network_receive(here, text, status, 5 * SECOND)
+        call check_equal(text, 'thanks', 'the other direction stays open')
+        call queue_close(queue, status)
+        call close_all(listener, here, there)
+    end subroutine large_text
+
+    subroutine many_at_once()
+        !! One queue serves all of them, as a server does.
+        integer, parameter :: N = 40
+        type(listener_t) :: listener
+        type(connection_t) :: clients(N), served(N)
+        type(queue_t) :: queue
+        type(event_t) :: event
+        type(status_t) :: other
+        character(len=:), allocatable :: text
+        character(len=8) :: word
+        integer :: k, n_served, answered, wrong
+        call network_listen(listener, 0, status)
+        call queue_open(queue, status)
+        call queue_accept(queue, listener, 1000, status)
+        call good(status, 'accept by a queue')
+        do k = 1, N
+            call network_connect(clients(k), '127.0.0.1', listener%port, status, 5 * SECOND)
+            if (.not. status%ok()) exit
+            write (word, '(i8)') k
+            call network_send(clients(k), word, status)
+        end do
+        call good(status, 'all clients connect')
+        n_served = 0
+        answered = 0
+        do while (answered < N)
+            call queue_wait(queue, event, status, 10 * SECOND)
+            if (event%kind == EVENT_NONE .or. .not. status%ok()) exit
+            select case (event%kind)
+            case (EVENT_CONNECTED)
+                n_served = n_served + 1
+                served(n_served) = event%connection
+                call queue_read(queue, event%connection, n_served, other)
+            case (EVENT_DATA)
+                call network_send(served(event%tag), 'to ' // event%text, other)
+                answered = answered + 1
+            end select
+        end do
+        call check(answered == N, 'all requests arrive')
+        wrong = 0
+        do k = N, 1, -1
+            write (word, '(i8)') k
+            call network_receive(clients(k), text, status, 5 * SECOND)
+            if (text /= 'to ' // word) wrong = wrong + 1
+        end do
+        call check(wrong == 0, 'every client gets its own answer')
+        call network_close(clients(3), status)
+        call queue_wait(queue, event, status, 5 * SECOND)
+        call check(event%kind == EVENT_CLOSED, 'the queue reports that a client is gone')
+        call queue_remove(queue, 1000)
+        call network_connect(clients(3), '127.0.0.1', listener%port, status, 5 * SECOND)
+        call queue_wait(queue, event, status, SECOND / 10)
+        call check(event%kind == EVENT_NONE, 'a removed listener is silent')
+        call queue_close(queue, status)
+        do k = 1, N
+            call network_close(clients(k), status)
+            call network_close(served(k), status)
+        end do
+        call network_close(listener, status)
+    end subroutine many_at_once
+
+    subroutine ends()
+        !! Sending to a closed connection is an error and not the end of the
+        !! program by a signal.
+        type(listener_t) :: listener
+        type(connection_t) :: here, there
+        type(queue_t) :: queue
+        type(event_t) :: event
+        integer :: k
+        call open_pair(listener, here, there)
+        call network_close(there, status)
+        do k = 1, 100
+            call network_send(here, repeat('x', 1000), status, SECOND)
+            if (.not. status%ok()) exit
+        end do
+        call check(status%code == STD_ERR_IO, 'a broken connection is reported')
+        call network_close(here, status)
+        call network_connect(here, '127.0.0.1', listener%port, status, 5 * SECOND)
+        call network_accept(there, listener, status, 5 * SECOND)
+        call network_close(there, status)
+        call queue_open(queue, status)
+        do k = 1, 100
+            call queue_write(queue, here, repeat('x', 1000), 1, status)
+            call queue_wait(queue, event, status, 5 * SECOND)
+            if (event%kind /= EVENT_WRITTEN) exit
+        end do
+        call check(event%kind == EVENT_CLOSED, 'also by a queue')
+        call queue_close(queue, status)
+        call close_all(listener, here, there)
+    end subroutine ends
+
+    subroutine started_program()
+        !! A program that runs on does not keep the connection open.
+        type(listener_t) :: listener
+        type(connection_t) :: here, there
+        type(job_t) :: job
+        type(program_t) :: run
+        type(status_t) :: started
+        character(len=:), allocatable :: text
+        integer(int64) :: start
+        call open_pair(listener, here, there)
+        call program_own(job%program, started)
+        call job%arguments%push('sleep')
+        call program_start(run, job, started)
+        call good(started, 'start a program')
+        call network_close(there, status)
+        start = time_steady()
+        call network_receive(here, text, status, 5 * SECOND)
+        call check(status%ok() .and. len(text) == 0, 'the end is seen while the program runs')
+        call program_close(run, status)
+        call close_all(listener, here, there)
+    end subroutine started_program
+
+end program test_network

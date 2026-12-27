@@ -10,7 +10,10 @@ module fortstd_program_posix
     use fortstd_string, only: string_list_t
     use fortstd_system_types, only: NO_HANDLE
     use fortstd_host_posix, only: host_close, last_error
-    use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end
+    use fortstd_pipe_posix, only: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end, &
+        pollfd_t, c_poll, milliseconds, POLLIN, POLLOUT
+    use fortstd_network_posix, only: net_accept
+    use fortstd_network_types, only: NET_LATE
     use fortstd_guard_posix, only: guard_add, guard_remove, jobs_hold => guard_hold, jobs_let_go => guard_let_go
     use fortstd_family_posix, only: family_kill, session_end, BRIEF
     use fortstd_system, only: time_steady
@@ -31,7 +34,6 @@ module fortstd_program_posix
     integer(c_int), parameter :: SEEK_START = 0
     integer(c_int), parameter :: P_PID = 1, WNOHANG = 1, WEXITED = 4
     integer(c_short), parameter :: SPAWN_DEFAULTS = 4, SPAWN_MASK = 8
-    integer(c_short), parameter :: POLLIN = 1, POLLOUT = 4
     integer, parameter :: BLOCK = 65536
 #ifdef FORTSTD_LINUX
     integer(c_int), parameter :: EAGAIN = 11, WNOWAIT = int(z'1000000')
@@ -56,11 +58,6 @@ module fortstd_program_posix
         type(c_ptr) :: udata
     end type kevent_t
 #endif
-
-    type, bind(C) :: pollfd_t
-        integer(c_int) :: fd = -1
-        integer(c_short) :: events = 0, revents = 0
-    end type pollfd_t
 
     interface
         function c_spawn(pid, file, actions, attributes, arguments, environment) &
@@ -193,14 +190,6 @@ module fortstd_program_posix
             integer(c_int64_t), intent(inout) :: usage(*)
             integer(c_int) :: rc
         end function c_wait4
-
-        function c_poll(fds, n, timeout) bind(C, name='poll') result(rc)
-            import :: c_int, c_long, pollfd_t
-            type(pollfd_t), intent(inout) :: fds(*)
-            integer(c_long), value :: n
-            integer(c_int), value :: timeout
-            integer(c_int) :: rc
-        end function c_poll
 
         function c_read(fd, buffer, n) bind(C, name='read') result(got)
             import :: c_int, c_char, c_size_t
@@ -744,14 +733,6 @@ contains
         if (e == EINTR) e = 0
     end function own_input
 
-    pure integer(c_int) function milliseconds(time)
-        !! At least `time` nanoseconds, or -1 to wait without a limit.
-        integer(int64), intent(in) :: time
-        milliseconds = -1
-        if (time >= 0) milliseconds = int(min(time / 1000000 + merge(1, 0, modulo(time, 1000000_int64) > 0), &
-            2147483647_int64), c_int)
-    end function milliseconds
-
     integer(c_int) function queue_take(queue, limit, event) result(e)
         !! One completed operation, EVENT_NONE after `limit` nanoseconds or
         !! earlier. The sources take turns.
@@ -822,6 +803,11 @@ contains
             event%status%system_error = e
             event%kind = EVENT_CLOSED
             call queue_drop(queue, k)
+        case (SOURCE_ACCEPT)
+            e = net_accept(queue%sources(k)%handle, 0_int64, event%connection%handle)
+            if (e == NET_LATE) return           ! the other side has given up
+            event%kind = EVENT_CONNECTED
+            event%status%system_error = e
         case (SOURCE_READ)
             n = c_read(fd, buffer, int(BLOCK, c_size_t))
             if (n > 0) then
