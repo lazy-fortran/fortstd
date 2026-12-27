@@ -19,19 +19,20 @@ module fortstd_network_posix
 
     public :: net_connect_local, net_listen_local
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
+    public :: net_open_datagrams, net_send_to, net_receive_from
 
-    integer(c_int), parameter :: SOCK_STREAM = 1, AI_PASSIVE = 1, SHUT_WR = 1, IPPROTO_IPV6 = 41, &
+    integer(c_int), parameter :: SOCK_STREAM = 1, SOCK_DGRAM = 2, AI_PASSIVE = 1, SHUT_WR = 1, IPPROTO_IPV6 = 41, &
         IPPROTO_TCP = 6, TCP_NODELAY = 1, BACKLOG = 128, EINTR = 4, AF_UNIX = 1, ENOENT = 2
 #ifdef FORTSTD_LINUX
     integer(c_int), parameter :: AF_INET6 = 10, SOL_SOCKET = 1, SO_REUSEADDR = 2, SO_ERROR = 4, &
         IPV6_V6ONLY = 26, EAGAIN = 11, EINPROGRESS = 115, ECONNABORTED = 103, MSG_NOSIGNAL = 16384, ECONNREFUSED = 111, &
-        SOCK_CLOEXEC = int(o'2000000')
+        SOCK_CLOEXEC = int(o'2000000'), AS_NUMBERS = 3
 #endif
 #ifdef FORTSTD_MACOS
     ! A broken connection raises no signal because of SO_NOSIGPIPE.
     integer(c_int), parameter :: AF_INET6 = 30, SOL_SOCKET = 65535, SO_REUSEADDR = 4, SO_ERROR = 4103, &
         IPV6_V6ONLY = 27, EAGAIN = 35, EINPROGRESS = 36, ECONNABORTED = 53, MSG_NOSIGNAL = 0, ECONNREFUSED = 61, &
-        SO_NOSIGPIPE = 4130, SOCK_CLOEXEC = 0
+        SO_NOSIGPIPE = 4130, SOCK_CLOEXEC = 0, AS_NUMBERS = 10
 #endif
 
     type, bind(C) :: addrinfo_t
@@ -140,6 +141,34 @@ module fortstd_network_posix
             integer(c_size_t) :: got
         end function c_receive
 
+        function c_send_to(fd, buffer, n, flags, address, length) bind(C, name='sendto') result(done)
+            import :: c_int, c_char, c_ptr, c_size_t
+            integer(c_int), value :: fd, flags, length
+            character(kind=c_char), intent(in) :: buffer(*)
+            integer(c_size_t), value :: n
+            type(c_ptr), value :: address
+            integer(c_size_t) :: done
+        end function c_send_to
+
+        function c_receive_from(fd, buffer, n, flags, address, length) bind(C, name='recvfrom') result(got)
+            import :: c_int, c_int8_t, c_char, c_size_t
+            integer(c_int), value :: fd, flags
+            character(kind=c_char), intent(out) :: buffer(*)
+            integer(c_size_t), value :: n
+            integer(c_int8_t), intent(out) :: address(*)
+            integer(c_int), intent(inout) :: length
+            integer(c_size_t) :: got
+        end function c_receive_from
+
+        function c_getnameinfo(address, length, host, host_room, service, service_room, flags) &
+                bind(C, name='getnameinfo') result(rc)
+            import :: c_int, c_int8_t, c_char
+            integer(c_int8_t), intent(in) :: address(*)
+            integer(c_int), value :: length, host_room, service_room, flags
+            character(kind=c_char), intent(out) :: host(*), service(*)
+            integer(c_int) :: rc
+        end function c_getnameinfo
+
         function c_shutdown(fd, how) bind(C, name='shutdown') result(rc)
             import :: c_int
             integer(c_int), value :: fd, how
@@ -167,7 +196,7 @@ contains
         integer(int64) :: now, until
         integer(c_int) :: fd
         integer :: left
-        e = find(host, port, 0_c_int, list)
+        e = find(host, port, addrinfo_t(), list)
         if (e /= 0) return
         left = 0
         next = list
@@ -226,7 +255,7 @@ contains
         type(c_ptr) :: list
         integer(c_int8_t) :: own(128)
         integer(c_int) :: fd, rc, length
-        e = find(address, port, AI_PASSIVE, list)
+        e = find(address, port, addrinfo_t(flags=AI_PASSIVE), list)
         if (e /= 0) return
         call c_f_pointer(list, item)
         e = make_socket(item, fd)
@@ -383,22 +412,109 @@ contains
         end do
     end function net_receive
 
+    integer(c_int) function net_open_datagrams(address, port, handle, actual_port, family) result(e)
+        character(*), intent(in) :: address
+        integer, intent(in) :: port
+        integer(int64), intent(inout) :: handle
+        integer, intent(inout) :: actual_port, family
+        type(addrinfo_t), pointer :: item
+        type(c_ptr) :: list
+        integer(c_int8_t) :: own(128)
+        integer(c_int) :: fd, length
+        e = find(address, port, addrinfo_t(flags=AI_PASSIVE, kind=SOCK_DGRAM), list)
+        if (e /= 0) return
+        call c_f_pointer(list, item)
+        e = make_socket(item, fd)
+        if (e == 0) then
+            length = size(own)
+            if (c_bind(fd, item%address, item%length) /= 0) then
+                e = last_error()
+            else if (c_own_address(fd, own, length) /= 0) then
+                e = last_error()
+            end if
+            if (e == 0) then
+                handle = fd
+                actual_port = 256 * iand(int(own(3)), 255) + iand(int(own(4)), 255)
+                family = item%family
+            else
+                call close_fd(fd)
+            end if
+        end if
+        call c_freeaddrinfo(list)
+    end function net_open_datagrams
+
+    integer(c_int) function net_send_to(handle, family, host, port, text, deadline) result(e)
+        integer(int64), intent(in) :: handle, deadline
+        integer, intent(in) :: family, port
+        character(*), intent(in) :: host, text
+        type(addrinfo_t), pointer :: item
+        type(c_ptr) :: list
+        e = find(host, port, addrinfo_t(family=family, kind=SOCK_DGRAM), list)
+        if (e /= 0) return
+        call c_f_pointer(list, item)
+        do
+            e = 0
+            if (c_send_to(int(handle, c_int), text, len(text, c_size_t), MSG_NOSIGNAL, item%address, &
+                item%length) >= 0) exit
+            e = last_error()
+            if (e == EINTR) cycle
+            if (e == EAGAIN) e = wait_for(int(handle, c_int), POLLOUT, deadline)
+            if (e /= 0) exit
+        end do
+        call c_freeaddrinfo(list)
+    end function net_send_to
+
+    integer(c_int) function net_receive_from(handle, buffer, deadline, got, host, port) result(e)
+        integer(int64), intent(in) :: handle, deadline
+        character(*), intent(inout) :: buffer, host
+        integer(int64), intent(inout) :: got
+        integer, intent(inout) :: port
+        integer(c_int8_t) :: address(128)
+        character(kind=c_char) :: name(64), service(12)
+        character(len=12) :: digits
+        integer(c_int) :: length
+        integer :: k
+        do
+            length = size(address)
+            got = c_receive_from(int(handle, c_int), buffer, len(buffer, c_size_t), 0_c_int, address, length)
+            e = 0
+            if (got >= 0) exit
+            e = last_error()
+            if (e == EINTR) cycle
+            if (e == EAGAIN) e = wait_for(int(handle, c_int), POLLIN, deadline)
+            if (e /= 0) return
+        end do
+        if (c_getnameinfo(address, length, name, size(name, kind=c_int), service, size(service, kind=c_int), &
+            AS_NUMBERS) /= 0) return
+        host = ''
+        do k = 1, size(name)
+            if (name(k) == c_null_char) exit
+            host(k:k) = name(k)
+        end do
+        digits = ''
+        do k = 1, size(service)
+            if (service(k) == c_null_char) exit
+            digits(k:k) = service(k)
+        end do
+        read (digits, *) port
+    end function net_receive_from
+
     integer(c_int) function net_finish(handle) result(e)
         integer(int64), intent(in) :: handle
         e = 0
         if (c_shutdown(int(handle, c_int), SHUT_WR) /= 0) e = last_error()
     end function net_finish
 
-    integer(c_int) function find(host, port, flags, list) result(e)
+    integer(c_int) function find(host, port, hints, list) result(e)
         character(*), intent(in) :: host
         integer, intent(in) :: port
-        integer(c_int), intent(in) :: flags
+        type(addrinfo_t), intent(in) :: hints
         type(c_ptr), intent(out) :: list
         character(len=12) :: service
         write (service, '(i0)') port
         e = 0
         list = c_null_ptr
-        if (c_getaddrinfo(host // c_null_char, trim(service) // c_null_char, addrinfo_t(flags=flags), &
+        if (c_getaddrinfo(host // c_null_char, trim(service) // c_null_char, hints, &
             list) /= 0) e = NET_UNKNOWN_HOST
     end function find
 

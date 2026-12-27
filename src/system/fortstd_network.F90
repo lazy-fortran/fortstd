@@ -1,6 +1,6 @@
 module fortstd_network
     !! Connections over TCP, and with a file as their name between programs on
-    !! this computer. Every operation that waits takes a limit in
+    !! this computer. Single messages over UDP. Every operation that waits takes a limit in
     !! nanoseconds and gives STD_ERR_BUSY after it. To wait for several
     !! connections, programs and other sources at once, give them to a queue of
     !! `fortstd_program`. Nothing is encrypted.
@@ -19,14 +19,15 @@ module fortstd_network
     implicit none
     private
 
-    public :: connection_t, listener_t
+    public :: connection_t, datagrams_t, listener_t
     public :: network_connect, network_listen, network_accept, network_send, network_receive, &
         network_finish, network_close, network_connect_local, network_listen_local
+    public :: datagrams_open, datagrams_send, datagrams_receive
 
     integer(int64), parameter :: LONGEST = 2_int64**62     ! 146 years, so that no deadline overflows
 
     interface network_close
-        module procedure close_connection, close_listener
+        module procedure close_connection, close_datagrams, close_listener
     end interface network_close
 
 contains
@@ -186,6 +187,75 @@ contains
         if (allocated(listener%name)) call file_close(listener%lock, other)
         listener = listener_t()
     end subroutine close_listener
+
+    subroutine datagrams_open(datagrams, status, port, address)
+        !! Without `port` the system chooses one, which is then in
+        !! `datagrams%port`. Only programs on this computer can be reached,
+        !! unless `address` is one of its addresses in the network, or 0.0.0.0
+        !! for all IPv4 addresses, or :: for all IPv6 addresses.
+        type(datagrams_t), intent(out) :: datagrams
+        type(status_t), intent(out) :: status
+        integer, intent(in), optional :: port
+        character(*), intent(in), optional :: address
+        integer :: wanted
+        wanted = 0
+        if (present(port)) wanted = port
+        if (.not. possible(wanted, 0, 'open', status)) return
+        if (present(address)) then
+            call conclude(net_open_datagrams(address, wanted, datagrams%handle, datagrams%port, datagrams%family), &
+                'open', status)
+        else
+            call conclude(net_open_datagrams('127.0.0.1', wanted, datagrams%handle, datagrams%port, datagrams%family), &
+                'open', status)
+        end if
+    end subroutine datagrams_open
+
+    subroutine datagrams_send(datagrams, text, host, port, status, limit)
+        !! One message, at most 65507 bytes long. Nobody says whether it
+        !! arrives. The host can stand for a group of computers, such as
+        !! 224.0.0.251.
+        type(datagrams_t), intent(in) :: datagrams
+        character(*), intent(in) :: text, host
+        integer, intent(in) :: port
+        type(status_t), intent(out) :: status
+        integer(int64), intent(in), optional :: limit
+        if (.not. is_open(datagrams%handle, 'send', status)) return
+        if (.not. possible(port, 1, 'send', status)) return
+        call conclude(net_send_to(datagrams%handle, datagrams%family, host, port, text, deadline_of(limit)), &
+            'send', status)
+    end subroutine datagrams_send
+
+    subroutine datagrams_receive(datagrams, text, host, port, status, limit)
+        !! The next message and where it comes from, for an answer. It can be
+        !! empty.
+        type(datagrams_t), intent(in) :: datagrams
+        character(len=:), allocatable, intent(out) :: text, host
+        integer, intent(out) :: port
+        type(status_t), intent(out) :: status
+        integer(int64), intent(in), optional :: limit
+        character(len=65536) :: buffer
+        character(len=64) :: address
+        integer(int64) :: got
+        text = ''
+        host = ''
+        port = 0
+        if (.not. is_open(datagrams%handle, 'receive', status)) return
+        got = 0
+        address = ''
+        call conclude(net_receive_from(datagrams%handle, buffer, deadline_of(limit), got, address, port), &
+            'receive', status)
+        if (.not. status%ok()) return
+        text = buffer(:got)
+        host = trim(address)
+    end subroutine datagrams_receive
+
+    subroutine close_datagrams(datagrams, status)
+        type(datagrams_t), intent(inout) :: datagrams
+        type(status_t), intent(out) :: status
+        if (datagrams%handle == NO_HANDLE) return
+        call conclude(net_close(datagrams%handle), 'close', status)
+        datagrams = datagrams_t()
+    end subroutine close_datagrams
 
     logical function possible(port, least, action, status)
         integer, intent(in) :: port, least

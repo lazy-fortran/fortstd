@@ -50,7 +50,7 @@ About 40, chosen from the calls that fx, fo and fortweb make today.
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
-| network | connect, listen, accept, send, receive, finish sending, close. In the queue: new connection, receive, send. A file name instead of a port for programs on one computer |
+| network | connect, listen, accept, send, receive, finish sending, close. Datagrams. In the queue: new connection, receive, send. A file name instead of a port for programs on one computer |
 | time and chance | date, steady clock, random bytes |
 | terminal | open for single keys, close, size, write, read. In the queue: keys, change of size. A program in a new terminal, its size |
 
@@ -112,6 +112,14 @@ call network_connect_local(connection, folder // '/editor', status) ! STD_ERR_NO
 
 A lock beside the name belongs to the listener. So of two programs that start at once one gets the name, and what a crashed program left is replaced.
 On Windows the rights of the folder decide who may connect, elsewhere only the owner may.
+
+Single messages need no connection. Each one arrives whole or not at all, and the receiver learns where to send an answer:
+
+```fortran
+call datagrams_open(port, status, address='0.0.0.0')
+call datagrams_send(port, question, '224.0.0.251', 5353, status)
+call datagrams_receive(port, answer, host, number, status, limit)
+```
 
 The interface does not encrypt, as no system offers that in a common way. The planned library `fortcrypt` will supply TLS above these connections. Until
 then programs fetch from `https` addresses with `curl`.

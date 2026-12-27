@@ -38,6 +38,8 @@ program test_network
     call local_names()
     call ends()
     call started_program()
+    call datagrams('127.0.0.1')
+    call datagrams('::1')
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 
@@ -394,5 +396,52 @@ contains
         call program_close(run, status)
         call close_all(listener, here, there)
     end subroutine started_program
+
+    subroutine datagrams(address)
+        !! Two ports of this program that write to each other.
+        character(*), intent(in) :: address
+        type(datagrams_t) :: here, there, taken
+        character(len=:), allocatable :: text, host
+        integer(int64) :: start
+        integer :: port
+        call datagrams_open(here, status, address=address)
+        if (address == '::1' .and. .not. status%ok()) return    ! a computer without IPv6
+        call good(status, 'open a port for datagrams')
+        call datagrams_open(there, status, address=address)
+        call good(status, 'a second one')
+        call check(here%port > 0 .and. there%port > 0 .and. here%port /= there%port, 'the system chooses ports')
+        call datagrams_open(taken, status, port=here%port, address=address)
+        call check(.not. status%ok(), 'a port belongs to one program')
+        call datagrams_send(here, 'one', address, there%port, status)
+        call good(status, 'send a datagram')
+        call datagrams_send(here, repeat('0123456789', 800), address, there%port, status)
+        call good(status, 'send a long one')
+        call datagrams_receive(there, text, host, port, status, 5 * SECOND)
+        call good(status, 'receive a datagram')
+        call check_equal(text, 'one', 'each one alone')
+        call check_equal(host, address, 'the address of the sender')
+        call check(port == here%port, 'and its port')
+        call datagrams_receive(there, text, host, port, status, 5 * SECOND)
+        call check(text == repeat('0123456789', 800), 'whole')
+        call datagrams_send(there, '', host, port, status)
+        call good(status, 'answer with an empty one')
+        call datagrams_receive(here, text, host, port, status, 5 * SECOND)
+        call check(status%ok() .and. len(text) == 0 .and. port == there%port, 'which arrives too')
+        call datagrams_send(here, repeat('x', 70000), address, there%port, status)
+        call check(.not. status%ok(), 'more than fits is an error')
+        port = there%port
+        call network_close(there, status)
+        call good(status, 'close the port')
+        call datagrams_send(here, 'nobody', address, port, status)
+        call good(status, 'nobody says that nobody is there')
+        start = time_steady()
+        call datagrams_receive(here, text, host, port, status, SECOND / 5)
+        call check(status%code == STD_ERR_BUSY .and. time_steady() - start < 2 * SECOND, 'a limit for the next one')
+        call datagrams_send(here, 'x', 'no such host.invalid', 9, status)
+        call check(status%code == STD_ERR_NOT_FOUND, 'an unknown host')
+        call network_close(here, status)
+        call datagrams_send(here, 'x', address, 9, status)
+        call check(status%code == STD_ERR_ARGUMENT, 'a closed port')
+    end subroutine datagrams
 
 end program test_network

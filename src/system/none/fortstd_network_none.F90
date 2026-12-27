@@ -17,6 +17,8 @@ module fortstd_network_none
     public :: net_connect_local, net_listen_local
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
 
+    public :: net_open_datagrams, net_send_to, net_receive_from
+
     integer(c_int), parameter :: MISSING = 1
 
 contains
@@ -68,6 +70,29 @@ contains
         integer(int64), intent(inout) :: got
         e = MISSING
     end function net_receive
+
+    integer(c_int) function net_open_datagrams(address, port, handle, actual_port, family) result(e)
+        character(*), intent(in) :: address
+        integer, intent(in) :: port
+        integer(int64), intent(inout) :: handle
+        integer, intent(inout) :: actual_port, family
+        e = MISSING
+    end function net_open_datagrams
+
+    integer(c_int) function net_send_to(handle, family, host, port, text, deadline) result(e)
+        integer(int64), intent(in) :: handle, deadline
+        integer, intent(in) :: family, port
+        character(*), intent(in) :: host, text
+        e = MISSING
+    end function net_send_to
+
+    integer(c_int) function net_receive_from(handle, buffer, deadline, got, host, port) result(e)
+        integer(int64), intent(in) :: handle, deadline
+        character(*), intent(inout) :: buffer, host
+        integer(int64), intent(inout) :: got
+        integer, intent(inout) :: port
+        e = MISSING
+    end function net_receive_from
 
     integer(c_int) function net_finish(handle) result(e)
         integer(int64), intent(in) :: handle
