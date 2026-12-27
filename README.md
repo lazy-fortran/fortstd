@@ -17,7 +17,7 @@ gfortran and LFortran, so the same code runs natively and in WebAssembly.
 | XML | Documents kept as their bytes with a node tree of byte spans and namespaces, so reading changes nothing and a patch replaces exactly its bytes (Office Open XML, OpenDocument) |
 | Hashing | SHA-256 (with CPU instructions where present), FNV-1a and xxHash64 of strings, bytes, files and streams |
 | Tests | A minimal test framework |
-| System | `fortstd_system`: files, also mapped into memory, folders, links, locks, clock, random bytes and search for programs on Linux, macOS, Windows and in the browser, without C. `fortstd_program`: start and stop of programs, pipes, changed folders and one queue for waiting on Linux, macOS and Windows. `fortstd_parallel`: loops in threads. Network is planned ([SYSTEM.md](SYSTEM.md)) |
+| System | `fortstd_system`: files, also mapped into memory, folders, links, locks, clock, random bytes and search for programs on Linux, macOS, Windows and in the browser, without C. `fortstd_program`: start and stop of programs, pipes, changed folders and one queue for waiting on Linux, macOS and Windows. `fortstd_parallel`: loops in threads. `fortstd_network`: connections over TCP. `fortstd_terminal`: single keys and size of the terminal ([SYSTEM.md](SYSTEM.md)) |
 
 Containers are written as Fortran 2028 templates under `template/` and expanded
 by [fortplate](https://github.com/lazy-fortran/fortplate) into committed

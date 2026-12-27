@@ -7,6 +7,7 @@ module fortstd_program_types
     use fortstd_string, only: string_list_t
     use fortstd_system_types, only: file_t, folder_t, NO_HANDLE
     use fortstd_network_types, only: connection_t
+    use fortstd_terminal_types, only: terminal_size_t
     implicit none
     private
 
@@ -16,7 +17,7 @@ module fortstd_program_types
 
     integer, parameter, public :: EVENT_NONE = 0, EVENT_DATA = 1, EVENT_CLOSED = 2, &
         EVENT_WRITTEN = 3, EVENT_ENDED = 4, EVENT_WOKEN = 5, EVENT_CHANGED = 6, EVENT_REMOVED = 7, &
-        EVENT_RESCAN = 8, EVENT_CONNECTED = 9
+        EVENT_RESCAN = 8, EVENT_CONNECTED = 9, EVENT_RESIZED = 10
 
     type, public :: stream_t
         integer :: kind = STREAM_NOTHING
@@ -38,6 +39,7 @@ module fortstd_program_types
         character(len=:), allocatable :: root       ! folder that the program sees as `/`, see `program_start`
         character(len=:), allocatable :: root_folder ! working folder in it
         logical :: terminal = .false.               ! may use the caller's terminal, such as an editor
+        type(terminal_size_t), allocatable :: new_terminal  ! gets a new one of this size, see `program_start`
         logical :: leave_descendants = .false.      ! what it started may outlive it, if the system allows it
     end type job_t
 
@@ -71,6 +73,7 @@ module fortstd_program_types
         integer(int64) :: handle = NO_HANDLE
         integer(int64) :: group = NO_HANDLE     ! what stops the descendants too
         integer(int64) :: alert = NO_HANDLE     ! becomes ready at the end
+        integer(int64) :: terminal = NO_HANDLE  ! that was made for it
         integer(int64) :: started = 0
         integer(int64) :: report = NO_HANDLE, control = NO_HANDLE   ! of a program with a root of its own
         type(pipe_t) :: input, output, error
@@ -89,7 +92,7 @@ module fortstd_program_types
     end type event_t
 
     integer, parameter, public :: SOURCE_READ = 1, SOURCE_WRITE = 2, SOURCE_PROGRAM = 3, &
-        SOURCE_FOLDER = 4, SOURCE_ACCEPT = 5
+        SOURCE_FOLDER = 4, SOURCE_ACCEPT = 5, SOURCE_TERMINAL = 6, SOURCE_RESIZE = 7
 
     type, public :: source_t
         integer :: kind = 0, tag = 0

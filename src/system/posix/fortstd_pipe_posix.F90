@@ -9,17 +9,17 @@ module fortstd_pipe_posix
     implicit none
     private
 
-    public :: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end
+    public :: make_pipe, close_fd, keep_from_waiting, keep_private, write_at_end, duplicate
     public :: pollfd_t, c_poll, milliseconds, POLLIN, POLLOUT
 
     integer(c_short), parameter :: POLLIN = 1, POLLOUT = 4
 
     integer(c_int), parameter :: F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, FD_CLOEXEC = 1
 #ifdef FORTSTD_LINUX
-    integer(c_int), parameter :: O_NONBLOCK = 2048, O_APPEND = 1024
+    integer(c_int), parameter :: O_NONBLOCK = 2048, O_APPEND = 1024, F_DUPFD_CLOEXEC = 1030
 #endif
 #ifdef FORTSTD_MACOS
-    integer(c_int), parameter :: O_NONBLOCK = 4, O_APPEND = 8, F_SETNOSIGPIPE = 73
+    integer(c_int), parameter :: O_NONBLOCK = 4, O_APPEND = 8, F_SETNOSIGPIPE = 73, F_DUPFD_CLOEXEC = 67
 #endif
 
     type, bind(C) :: pollfd_t
@@ -130,6 +130,12 @@ contains
         integer(c_int) :: rc
         rc = c_control(fd, F_SETFL, ior(c_control(fd, F_GETFL, 0_c_int), O_APPEND))
     end subroutine write_at_end
+
+    integer(c_int) function duplicate(fd) result(copy)
+        !! -1 if the system refuses. Started programs do not receive it.
+        integer(c_int), intent(in) :: fd
+        copy = c_control(fd, F_DUPFD_CLOEXEC, 0_c_int)
+    end function duplicate
 
     subroutine keep_private(fd)
         !! Started programs do not receive it.

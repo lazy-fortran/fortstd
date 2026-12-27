@@ -11,6 +11,7 @@ module fortstd_program
     use fortstd_system_types, only: NO_HANDLE
     use fortstd_program_types
     use fortstd_network_types, only: connection_t, listener_t
+    use fortstd_terminal_types, only: terminal_t, terminal_size_t
     use fortstd_host
     ! As in fortstd_host, one of the three has contents.
     use fortstd_program_posix
@@ -21,11 +22,11 @@ module fortstd_program
 
     public :: STREAM_NOTHING, STREAM_SAME, STREAM_FILE, STREAM_PIPE, STREAM_OUTPUT
     public :: EVENT_NONE, EVENT_DATA, EVENT_CLOSED, EVENT_WRITTEN, EVENT_ENDED, EVENT_WOKEN, &
-        EVENT_CHANGED, EVENT_REMOVED, EVENT_RESCAN, EVENT_CONNECTED
-    public :: stream_t, job_t, pipe_t, program_t, program_result_t, program_usage_t, event_t, queue_t
+        EVENT_CHANGED, EVENT_REMOVED, EVENT_RESCAN, EVENT_CONNECTED, EVENT_RESIZED
+    public :: stream_t, job_t, pipe_t, program_t, program_result_t, program_usage_t, event_t, queue_t, terminal_size_t
 
     public :: program_start, program_result, program_stop, program_close, program_run, program_usage, &
-        program_hold, program_let_go, program_replace, pipe_close
+        program_hold, program_let_go, program_replace, program_resize, pipe_close
     public :: queue_open, queue_close, queue_read, queue_write, queue_accept, queue_program, queue_folder, &
         queue_remove, queue_wait, queue_wake
     public :: environment_copy, environment_set, program_arguments, input_read
@@ -33,7 +34,7 @@ module fortstd_program
     integer(int64), parameter :: LONGEST = 2_int64**62     ! 146 years, so that no deadline overflows
 
     interface queue_read
-        module procedure read_pipe, read_connection
+        module procedure read_pipe, read_connection, read_terminal
     end interface queue_read
 
     interface queue_write
@@ -73,6 +74,12 @@ contains
         !! process and no network, and all it started ends with it. The kernel
         !! of the system is shared, so this is no protection against a program
         !! that attacks it. STD_ERR_UNSUPPORTED without CAN_CONFINE.
+        !!
+        !! With `job%new_terminal` all three streams of the program lead to a
+        !! new terminal. The caller is the screen and the keyboard: it reads
+        !! `run%output` and writes keys to `run%input`. The end of the output
+        !! arrives as EVENT_CLOSED, but Windows before 11 24H2 reports only
+        !! the end of the program.
         type(program_t), intent(out) :: run
         type(job_t), intent(in) :: job
         type(status_t), intent(out) :: status
@@ -81,6 +88,19 @@ contains
         if (.not. status%ok()) return
         call report(status, jobs_start(found, run), 'start', job%program)
     end subroutine program_start
+
+    subroutine program_resize(run, size, status)
+        !! Gives the new terminal of the program another size and tells the
+        !! program.
+        type(program_t), intent(in) :: run
+        type(terminal_size_t), intent(in) :: size
+        type(status_t), intent(out) :: status
+        if (run%terminal == NO_HANDLE) then
+            status = status_fail(STD_ERR_ARGUMENT, 'resize: the program has no terminal of its own')
+            return
+        end if
+        call report(status, jobs_resize(run, size), 'resize')
+    end subroutine program_resize
 
     subroutine program_replace(job, status)
         !! The caller becomes the program and keeps its number, working folder
@@ -125,6 +145,14 @@ contains
             end do
         end if
         if (.not. status%ok()) return
+        if (allocated(job%new_terminal)) then
+            if (.not. system_can(CAN_USE_TERMINAL)) &
+                status = status_fail(STD_ERR_UNSUPPORTED, action // ': this system has no terminals')
+            if (job%terminal .or. allocated(job%root)) &
+                status = status_fail(STD_ERR_ARGUMENT, action // ' ' // job%program // &
+                ': a new terminal excludes a root and the terminal of the caller')
+            if (.not. status%ok()) return
+        end if
         found = job
         if (allocated(job%root)) then
             if (.not. system_can(CAN_CONFINE)) then
@@ -450,6 +478,28 @@ contains
         source%network = .true.
         call add_source(queue, source, 'receive', status)
     end subroutine read_connection
+
+    subroutine read_terminal(queue, terminal, tag, status)
+        !! What is typed comes as EVENT_DATA. After EVENT_RESIZED the new size
+        !! can be asked for.
+        type(queue_t), intent(inout) :: queue
+        type(terminal_t), intent(in) :: terminal
+        integer, intent(in) :: tag
+        type(status_t), intent(out) :: status
+        type(source_t) :: source
+        if (terminal%input == NO_HANDLE) then
+            status = status_fail(STD_ERR_ARGUMENT, 'read from terminal: not open')
+            return
+        end if
+        source%kind = SOURCE_TERMINAL
+        source%tag = tag
+        source%handle = terminal%input
+        call add_source(queue, source, 'read from terminal', status)
+        if (.not. status%ok() .or. terminal%notice == NO_HANDLE) return
+        source%kind = SOURCE_RESIZE
+        source%handle = terminal%notice
+        call add_source(queue, source, 'read from terminal', status)
+    end subroutine read_terminal
 
     subroutine write_pipe(queue, pipe, text, tag, status)
         !! EVENT_WRITTEN reports that all of `text` was taken, EVENT_CLOSED that

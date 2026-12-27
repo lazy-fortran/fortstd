@@ -19,7 +19,8 @@ module fortstd_system
     public :: OPEN_READ, OPEN_WRITE, OPEN_READ_WRITE
     public :: MUST_EXIST, CREATE_IF_MISSING, CREATE_OR_EMPTY, MUST_CREATE
     public :: CAN_USE_FILES, CAN_LINK, CAN_SET_PERMISSIONS, CAN_START_PROGRAMS, &
-        CAN_MAP_FILES, CAN_USE_THREADS, CAN_SYNC_DISK, CAN_USE_NETWORK, CAN_CONFINE
+        CAN_MAP_FILES, CAN_USE_THREADS, CAN_SYNC_DISK, CAN_USE_NETWORK, CAN_CONFINE, &
+        CAN_USE_TERMINAL
     public :: file_t, file_map_t, folder_t, file_info_t
 
     public :: system_can, system_cores, system_memory, system_memory_free, system_page_size, system_process_id, &
