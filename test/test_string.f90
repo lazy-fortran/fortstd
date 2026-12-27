@@ -4,7 +4,7 @@ program test_string
         test_assert, test_assert_equal_int, &
         test_assert_equal_str
     use fortstd_string, only: to_lower, to_upper, split, starts_with, ends_with, &
-        contains_str, replace_str => replace_all, find_str, strip, repeat_str, string_list_t, string_t, str, &
+        contains_str, replace_str => replace_all, find_str, strip, string_list_t, string_t, str, &
         len, assignment(=), operator(//), operator(==), operator(/=), operator(<), operator(<=), operator(>), &
         operator(>=)
     use fortstd_utf8, only: utf8_len => utf8_count, utf8_upper, utf8_lower, utf8_fold, utf8_encode, fold_cp, upper_cp
