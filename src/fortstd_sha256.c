@@ -13,6 +13,9 @@
 #else
 #include <dlfcn.h>
 #include <pthread.h>
+#if defined(__linux__)
+#include <sys/auxv.h>
+#endif
 #endif
 
 static void hex_encode(const unsigned char in[32], char out[64]) {
@@ -211,6 +214,11 @@ static evp_final_fn evp_final = NULL;
 static void load_openssl_sha256_once(void) {
     void *handle = NULL;
     const char *libs[] = {"libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so", NULL};
+#if defined(__linux__)
+    /* A static program was started without a loader. Loading a library then
+     * brings a second C library into the program and crashes it. */
+    if (getauxval(AT_BASE) == 0) return;
+#endif
     for (int i = 0; libs[i]; ++i) {
         handle = dlopen(libs[i], RTLD_LAZY | RTLD_LOCAL);
         if (handle) break;
