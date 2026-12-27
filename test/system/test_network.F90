@@ -40,6 +40,7 @@ program test_network
     call started_program()
     call datagrams('127.0.0.1')
     call datagrams('::1')
+    call group()
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 
@@ -443,5 +444,31 @@ contains
         call datagrams_send(here, 'x', address, 9, status)
         call check(status%code == STD_ERR_ARGUMENT, 'a closed port')
     end subroutine datagrams
+
+    subroutine group()
+        !! Two programs share a port and both hear what is sent to the group.
+        !! The port is that of mDNS, which firewalls leave open.
+        character(*), parameter :: ALL = '239.255.77.77'
+        type(datagrams_t) :: first, other, sender
+        character(len=:), allocatable :: text, host
+        integer :: port
+        call datagrams_open(first, status, port=5353, address='0.0.0.0', group=ALL)
+        if (.not. status%ok()) return                           ! a computer without a network
+        call datagrams_open(other, status, port=first%port, address='0.0.0.0', group=ALL)
+        call good(status, 'two have the same port')
+        call datagrams_open(sender, status, address='0.0.0.0')
+        call datagrams_send(sender, 'to all', ALL, first%port, status)
+        if (status%ok()) then
+            call datagrams_receive(first, text, host, port, status, 5 * SECOND)
+            call check(status%ok() .and. text == 'to all' .and. port == sender%port, 'the first one hears it')
+            call datagrams_receive(other, text, host, port, status, 5 * SECOND)
+            call check(status%ok() .and. text == 'to all' .and. port == sender%port, 'the second one too')
+        end if
+        call network_close(first, status)
+        call network_close(other, status)
+        call network_close(sender, status)
+        call datagrams_open(first, status, address='0.0.0.0', group='127.0.0.1')
+        call check(.not. status%ok(), 'an address of one computer is no group')
+    end subroutine group
 
 end program test_network
