@@ -293,6 +293,7 @@ contains
             ignored = s_close(s)
         end do
         call s_freeaddrinfo(list)
+        if (e == REFUSED) e = NET_NOBODY
     end function net_connect
 
     integer(c_int) function net_listen(address, port, handle, actual_port) result(e)

@@ -35,7 +35,7 @@ contains
         !! To a name or an address such as 127.0.0.1 or ::1. All addresses of a
         !! name are tried in turn. The limit does not cover the search for the
         !! name, which only the system can end. STD_ERR_NOT_FOUND if it has no
-        !! address.
+        !! address or no program listens there.
         type(connection_t), intent(out) :: connection
         character(*), intent(in) :: host
         integer, intent(in) :: port
