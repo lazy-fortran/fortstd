@@ -75,7 +75,7 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
 - [ ] Confinement to chosen files, limits through control groups. Examination of macOS and Windows.
 - [x] Connections over TCP, alone and in the queue. Linux, macOS and Windows.
 - [x] Terminal: single keys and size on Linux, macOS and Windows, programs in a new terminal.
-- [ ] Names of local connections, encryption.
+- [x] Names of local connections. Encryption is no part of the interface, `fortcrypt` will supply it.
 - [ ] Check in the shared CI that no other repository declares system functions or adds C for them, with a list of
       present exceptions that only gets shorter.
 

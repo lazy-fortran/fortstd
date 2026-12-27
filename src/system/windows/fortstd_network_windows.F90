@@ -13,6 +13,7 @@ module fortstd_network_windows
     implicit none
     private
 
+    public :: net_connect_local, net_listen_local
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close, &
         net_accept_begin, net_accept_end
 
@@ -20,12 +21,12 @@ module fortstd_network_windows
     integer(HND), parameter :: INVALID = -1
     integer(c_int), parameter :: AF_INET6 = 23, SOCK_STREAM = 1, AI_PASSIVE = 1, SD_SEND = 1, BACKLOG = 128, &
         SOL_SOCKET = 65535, SO_EXCLUSIVEADDRUSE = -5, SO_ERROR = 4103, SO_UPDATE_ACCEPT_CONTEXT = 28683, &
-        IPPROTO_IPV6 = 41, IPV6_V6ONLY = 27, IPPROTO_TCP = 6, TCP_NODELAY = 1
-    integer(c_int), parameter :: WOULD_BLOCK = 10035, RESET = 10054, IO_PENDING = 997, OLD_SYSTEM = 127
+        IPPROTO_IPV6 = 41, IPV6_V6ONLY = 27, IPPROTO_TCP = 6, TCP_NODELAY = 1, AF_UNIX = 1
+    integer(c_int), parameter :: WOULD_BLOCK = 10035, RESET = 10054, REFUSED = 10061, IO_PENDING = 997, OLD_SYSTEM = 127
     integer(c_long), parameter :: FIONBIO = -2147195266_c_long
     integer(DW), parameter :: OVERLAPPED_PRIVATE = 129, SYSTEM_FOLDER_ONLY = 2048
     integer(c_short), parameter :: POLL_READ = 256, POLL_WRITE = 16
-    integer(DW), parameter :: ADDRESS_ROOM = 44
+    integer(DW), parameter :: ADDRESS_ROOM = 144        ! the longest is that of a local connection
 
     type, bind(C) :: addrinfo_t
         integer(c_int) :: flags = 0, family = 0, kind = SOCK_STREAM, protocol = 0
@@ -345,6 +346,64 @@ contains
         call s_freeaddrinfo(list)
     end function listen_at
 
+    integer(c_int) function net_connect_local(name, deadline, handle) result(e)
+        character(*), intent(in) :: name
+        integer(int64), intent(in) :: deadline
+        integer(int64), intent(inout) :: handle
+        character(kind=c_char), target :: address(110)
+        integer(HND) :: s
+        integer(c_int) :: ignored
+        e = load()
+        if (e == 0) e = make_socket(AF_UNIX, s)
+        if (e /= 0) return
+        call name_address(name, address)
+        if (s_connect(s, c_loc(address), size(address, kind=c_int)) /= 0) e = s_error()
+        if (e == WOULD_BLOCK) then
+            e = wait_for(s, POLL_WRITE, deadline)
+            if (e == 0) e = socket_error(s)
+        end if
+        if (e == REFUSED) e = NET_NOBODY
+        if (e == 0) then
+            handle = s
+        else
+            ignored = s_close(s)
+        end if
+    end function net_connect_local
+
+    integer(c_int) function net_listen_local(name, handle) result(e)
+        character(*), intent(in) :: name
+        integer(int64), intent(inout) :: handle
+        character(kind=c_char), target :: address(110)
+        integer(HND) :: s
+        integer(c_int) :: ignored
+        e = load()
+        if (e == 0) e = make_socket(AF_UNIX, s)
+        if (e /= 0) return
+        call name_address(name, address)
+        if (s_bind(s, c_loc(address), size(address, kind=c_int)) /= 0) then
+            e = s_error()
+        else if (s_listen(s, BACKLOG) /= 0) then
+            e = s_error()
+        end if
+        if (e == 0) then
+            handle = s
+        else
+            ignored = s_close(s)
+        end if
+    end function net_listen_local
+
+    subroutine name_address(name, address)
+        !! struct sockaddr_un. The name is UTF-8 and ends with a NUL.
+        character(*), intent(in) :: name
+        character(kind=c_char), intent(out) :: address(110)
+        integer :: k
+        address = c_null_char
+        address(1) = achar(AF_UNIX)
+        do k = 1, len(name)
+            address(k + 2) = name(k:k)
+        end do
+    end subroutine name_address
+
     integer(c_int) function net_accept(listener, deadline, handle) result(e)
         integer(int64), intent(in) :: listener, deadline
         integer(int64), intent(inout) :: handle
@@ -462,7 +521,7 @@ contains
         integer(c_int), intent(in) :: family
         integer(HND), intent(out) :: s
         e = 0
-        s = s_socket(family, SOCK_STREAM, IPPROTO_TCP, c_null_ptr, 0_c_int, OVERLAPPED_PRIVATE)
+        s = s_socket(family, SOCK_STREAM, merge(0, IPPROTO_TCP, family == AF_UNIX), c_null_ptr, 0_c_int, OVERLAPPED_PRIVATE)
         if (s == INVALID) then
             e = s_error()
         else

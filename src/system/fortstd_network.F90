@@ -1,13 +1,15 @@
 module fortstd_network
-    !! Connections over TCP. Every operation that waits takes a limit in
+    !! Connections over TCP, and with a file as their name between programs on
+    !! this computer. Every operation that waits takes a limit in
     !! nanoseconds and gives STD_ERR_BUSY after it. To wait for several
     !! connections, programs and other sources at once, give them to a queue of
     !! `fortstd_program`. Nothing is encrypted.
     use iso_c_binding, only: c_int
     use iso_fortran_env, only: int64
     use fortstd_status
-    use fortstd_system, only: system_can, time_steady, CAN_USE_NETWORK
-    use fortstd_system_types, only: NO_HANDLE
+    use fortstd_system, only: system_can, time_steady, file_open, file_close, file_lock, file_info, file_remove, &
+        CAN_USE_NETWORK, OPEN_READ_WRITE, CREATE_IF_MISSING, KIND_OTHER
+    use fortstd_system_types, only: NO_HANDLE, file_info_t
     use fortstd_network_types
     use fortstd_host, only: report, usable
     ! As in fortstd_host, one of the three has contents.
@@ -19,7 +21,7 @@ module fortstd_network
 
     public :: connection_t, listener_t
     public :: network_connect, network_listen, network_accept, network_send, network_receive, &
-        network_finish, network_close
+        network_finish, network_close, network_connect_local, network_listen_local
 
     integer(int64), parameter :: LONGEST = 2_int64**62     ! 146 years, so that no deadline overflows
 
@@ -62,6 +64,61 @@ contains
         end if
         call conclude(net_listen(from, port, listener%handle, listener%port), 'listen', status)
     end subroutine network_listen
+
+    subroutine network_connect_local(connection, name, status, limit)
+        !! To the program of this computer that listens at the file `name`.
+        !! STD_ERR_NOT_FOUND if none does.
+        type(connection_t), intent(out) :: connection
+        character(*), intent(in) :: name
+        type(status_t), intent(out) :: status
+        integer(int64), intent(in), optional :: limit
+        if (.not. is_name(name, 'connect', status)) return
+        call conclude(net_connect_local(name, deadline_of(limit), connection%handle), &
+            'connect to ' // name, status)
+    end subroutine network_connect_local
+
+    subroutine network_listen_local(listener, name, status)
+        !! Creates `name`, at most 103 bytes long, for programs of the same
+        !! user, on Windows for all who may use the folder. STD_ERR_BUSY if
+        !! another program listens there. What a program left that has crashed
+        !! is replaced. An empty file `name`.lock stays in the folder.
+        type(listener_t), intent(out) :: listener
+        character(*), intent(in) :: name
+        type(status_t), intent(out) :: status
+        type(file_info_t) :: info
+        type(status_t) :: other
+        if (.not. is_name(name, 'listen', status)) return
+        call file_open(listener%lock, name // '.lock', OPEN_READ_WRITE, status, CREATE_IF_MISSING, &
+            permissions=int(o'600'))
+        if (.not. status%ok()) return
+        call file_lock(listener%lock, status, wait=.false.)
+        if (status%ok()) then
+            call file_info(name, info, other, follow=.false.)
+            if (other%ok() .and. info%kind /= KIND_OTHER) then
+                status = status_fail(STD_ERR_EXISTS, 'listen at ' // name // ': there is another file')
+            else
+                if (other%ok()) call file_remove(name, status)
+                if (status%ok()) call conclude(net_listen_local(name, listener%handle), &
+                    'listen at ' // name, status)
+            end if
+        end if
+        if (status%ok()) then
+            listener%name = name
+        else
+            call file_close(listener%lock, other)
+        end if
+    end subroutine network_listen_local
+
+    logical function is_name(name, action, status)
+        character(*), intent(in) :: name, action
+        type(status_t), intent(out) :: status
+        is_name = possible(1, 1, action, status)
+        if (is_name) is_name = usable(name, action, status)
+        if (is_name .and. len(name) > LONGEST_NAME) then
+            is_name = .false.
+            status = status_fail(STD_ERR_ARGUMENT, action // ': the name has more than 103 bytes')
+        end if
+    end function is_name
 
     subroutine network_accept(connection, listener, status, limit)
         type(connection_t), intent(out) :: connection
@@ -121,8 +178,12 @@ contains
     subroutine close_listener(listener, status)
         type(listener_t), intent(inout) :: listener
         type(status_t), intent(out) :: status
+        type(status_t) :: other
         if (listener%handle == NO_HANDLE) return
+        if (allocated(listener%name)) call file_remove(listener%name, other)
         call conclude(net_close(listener%handle), 'close', status)
+        ! only now another program may take the name
+        if (allocated(listener%name)) call file_close(listener%lock, other)
         listener = listener_t()
     end subroutine close_listener
 
@@ -162,6 +223,8 @@ contains
         select case (e)
         case (NET_UNKNOWN_HOST)
             status = status_fail(STD_ERR_NOT_FOUND, action // ': no address found for this name')
+        case (NET_NOBODY)
+            status = status_fail(STD_ERR_NOT_FOUND, action // ': no program listens there')
         case (NET_LATE)
             status = status_fail(STD_ERR_BUSY, action // ': not done within the time limit')
         case default
