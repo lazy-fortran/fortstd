@@ -12,3 +12,5 @@ permissions:
 jobs:
   check:
     uses: lazy-fortran/fo/.github/workflows/check.yml@main
+    with:
+      ffc: true
