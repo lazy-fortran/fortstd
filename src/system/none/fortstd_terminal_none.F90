@@ -3,7 +3,9 @@
 #endif
 #ifndef FORTSTD_POSIX
 #ifndef FORTSTD_WINDOWS
+#ifndef FORTSTD_FORTOS
 #define FORTSTD_NO_TERMINAL
+#endif
 #endif
 #endif
 module fortstd_terminal_none

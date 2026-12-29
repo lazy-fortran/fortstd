@@ -16,6 +16,7 @@ module fortstd_terminal
     ! As in fortstd_host, one of the three has contents.
     use fortstd_terminal_posix
     use fortstd_terminal_windows
+    use fortstd_terminal_fortos
     use fortstd_terminal_none
     implicit none
     private

@@ -15,6 +15,7 @@ module fortstd_network
     ! As in fortstd_host, one of the three has contents.
     use fortstd_network_posix
     use fortstd_network_windows
+    use fortstd_network_fortos
     use fortstd_network_none
     implicit none
     private
