@@ -21,7 +21,8 @@ contains
 
     integer(c_int) function term_open(terminal) result(e)
         type(terminal_t), intent(inout) :: terminal
-        terminal%handle = 1
+        terminal%input = 1
+        terminal%output = 2
         e = 0
     end function term_open
 
@@ -42,7 +43,7 @@ contains
         type(terminal_t), intent(in) :: terminal
         character(*), intent(in), target :: text
         integer(int64) :: r
-        call fortrt_system_call(2_int64, 2_int64, transfer(c_loc(text), 0_int64), &
+        call fortrt_system_call(2_int64, terminal%output, transfer(c_loc(text), 0_int64), &
             len(text, int64), 0_int64, 0_int64, 0_int64, r)
         e = 0
     end function term_write
@@ -54,7 +55,7 @@ contains
         logical, intent(inout) :: resized
         integer(int64) :: b
         resized = .false.
-        call fortrt_system_call(17_int64, 1_int64, 0_int64, 0_int64, 0_int64, 0_int64, 0_int64, b)
+        call fortrt_system_call(17_int64, terminal%input, 0_int64, 0_int64, 0_int64, 0_int64, 0_int64, b)
         if (b >= 0) then
             text = achar(int(b))
         else

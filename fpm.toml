@@ -21,6 +21,7 @@ cpp.suffixes = ["F90"]
 # gfortran has no macro that names the operating system. The sources test these
 # with #ifdef and #ifndef only, since fpm does not read an #if with several terms.
 [features]
+fortos.preprocess.cpp.macros = ["FORTSTD_FORTOS"]
 platform.linux.preprocess.cpp.macros = ["FORTSTD_LINUX", "FORTSTD_POSIX"]
 platform.macos.preprocess.cpp.macros = ["FORTSTD_MACOS", "FORTSTD_POSIX"]
 platform.windows.preprocess.cpp.macros = ["FORTSTD_WINDOWS"]
