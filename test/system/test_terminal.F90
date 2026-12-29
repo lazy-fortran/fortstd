@@ -36,12 +36,13 @@ program test_terminal
     end if
     call test_suite_init(suite, 'terminal')
     call default_shell()
-    if (.not. system_can(CAN_USE_TERMINAL)) stop
-    call conversation('read')
-    call conversation('queue')
-    call mode_returns()
-    call hang_up()
-    call failures()
+    if (system_can(CAN_USE_TERMINAL)) then
+        call conversation('read')
+        call conversation('queue')
+        call mode_returns()
+        call hang_up()
+        call failures()
+    end if
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 

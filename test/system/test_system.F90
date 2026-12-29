@@ -680,6 +680,10 @@ contains
         call time_sleep(30000000_int64)
         passed = time_steady() - before
         call test_assert(suite, passed >= 29000000_int64 .and. passed < 10 * SECOND, 'sleep')
+#ifdef FORTSTD_FORTOS
+        call test_assert(suite, passed >= 40000000_int64 .and. modulo(passed, 10000000_int64) == 0, &
+            'sleep expires on a FortOS clock tick after the requested interval')
+#endif
     end subroutine test_clock
 
     subroutine test_random()

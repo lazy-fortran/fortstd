@@ -8,6 +8,9 @@ module fortstd_host_none
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system_types
+#ifdef FORTSTD_FORTOS
+    use fortstd_wait_fortos, only: sleep_fortos
+#endif
     implicit none
     private
 
@@ -223,10 +226,14 @@ contains
 
     subroutine host_sleep(time)
         integer(int64), intent(in) :: time
+#ifdef FORTSTD_FORTOS
+        call sleep_fortos(time)
+#else
         integer(int64) :: until
         until = host_time(.true.) + time
         do while (host_time(.true.) < until)
         end do
+#endif
     end subroutine host_sleep
 
     integer(c_int) function host_random(buffer, n) result(e)
