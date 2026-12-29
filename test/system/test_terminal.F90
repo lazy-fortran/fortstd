@@ -6,7 +6,7 @@ program test_terminal
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system, only: program_own, system_can, system_is_terminal, CAN_USE_TERMINAL, &
-        file_write_all, file_set_permissions, file_remove, folder_temporary, random_name
+        file_write_all, file_set_permissions, file_remove, folder_temporary, random_name, system_set_variable
     use fortstd_terminal
     use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, test_assert
     implicit none
@@ -35,6 +35,7 @@ program test_terminal
         stop
     end if
     call test_suite_init(suite, 'terminal')
+    call default_shell()
     if (.not. system_can(CAN_USE_TERMINAL)) stop
     call conversation('read')
     call conversation('queue')
@@ -45,6 +46,32 @@ program test_terminal
     call test_suite_exit(suite)
 
 contains
+
+    subroutine default_shell()
+#ifdef FORTSTD_FORTOS
+        call test_assert(suite, terminal_default_shell() == 'shell', 'native shell')
+#else
+#ifdef FORTSTD_WINDOWS
+        character(*), parameter :: variable = 'COMSPEC', fallback = 'cmd.exe'
+#else
+        character(*), parameter :: variable = 'SHELL', fallback = '/bin/sh'
+#endif
+        character(len=:), allocatable :: original
+        character(*), parameter :: selected = 'shell-' // repeat('x', 520)
+        integer :: length, found
+
+        call get_environment_variable(variable, length=length, status=found)
+        if (found == 0) then
+            allocate(character(length) :: original)
+            call get_environment_variable(variable, value=original)
+        end if
+        call system_set_variable(variable, selected, status)
+        call test_assert(suite, status%ok() .and. terminal_default_shell() == selected, 'configured shell')
+        call system_set_variable(variable, status=status)
+        call test_assert(suite, status%ok() .and. terminal_default_shell() == fallback, 'default shell')
+        if (allocated(original)) call system_set_variable(variable, original, status)
+#endif
+    end subroutine default_shell
 
     ! in the new terminal
 

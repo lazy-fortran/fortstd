@@ -23,10 +23,32 @@ module fortstd_terminal
 
     public :: terminal_t, terminal_size_t
     public :: terminal_open, terminal_close, terminal_size, terminal_write, terminal_read
+    public :: terminal_default_shell
 
     integer(int64), parameter :: LONGEST = 2_int64**62     ! 146 years, so that no deadline overflows
 
 contains
+
+    function terminal_default_shell() result(shell)
+        character(len=:), allocatable :: shell
+#ifdef FORTSTD_FORTOS
+        shell = 'shell'
+#else
+        integer :: length, status
+#ifdef FORTSTD_WINDOWS
+        character(*), parameter :: variable = 'COMSPEC', fallback = 'cmd.exe'
+#else
+        character(*), parameter :: variable = 'SHELL', fallback = '/bin/sh'
+#endif
+        call get_environment_variable(variable, length=length, status=status)
+        if (status == 0 .and. length > 0) then
+            allocate(character(length) :: shell)
+            call get_environment_variable(variable, value=shell, status=status)
+            if (status == 0 .and. len_trim(shell) > 0) return
+        end if
+        shell = fallback
+#endif
+    end function terminal_default_shell
 
     subroutine terminal_open(terminal, status)
         !! Keys are neither shown nor collected to lines from now on, and

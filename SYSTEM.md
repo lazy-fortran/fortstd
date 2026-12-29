@@ -147,6 +147,9 @@ call queue_read(queue, terminal, tag, status)          ! or EVENT_DATA and EVENT
 call terminal_close(terminal, status)                  ! the former mode returns, also at the end of the program
 ```
 
+`terminal_default_shell()` gives the program name for a new shell. On FortOS it gives `shell`. On Windows it reads `COMSPEC`, with `cmd.exe` as the fallback.
+On other systems it reads `SHELL`, with `/bin/sh` as the fallback.
+
 The other side is a program that shows terminals. It starts a program with `new_terminal`, which holds the size, reads the screen from `run%output` and
 writes keys to `run%input`:
 
