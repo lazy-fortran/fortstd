@@ -12,6 +12,7 @@ module fortstd_network
     use fortstd_system_types, only: NO_HANDLE, file_info_t
     use fortstd_network_types
     use fortstd_host, only: report, usable
+    use fortstd_shared, only: shared_memory_t
     ! As in fortstd_host, one of the three has contents.
     use fortstd_network_posix
     use fortstd_network_windows
@@ -83,13 +84,18 @@ contains
         !! Creates `name`, at most 103 bytes long, for programs of the same
         !! user, on Windows for all who may use the folder. STD_ERR_BUSY if
         !! another program listens there. What a program left that has crashed
-        !! is replaced. An empty file `name`.lock stays in the folder.
+        !! is replaced. An empty file `name`.lock stays in the folder. On FortOS
+        !! `name` is no file but one of at most 32 bytes that the kernel keeps.
         type(listener_t), intent(out) :: listener
         character(*), intent(in) :: name
         type(status_t), intent(out) :: status
         type(file_info_t) :: info
         type(status_t) :: other
         if (.not. is_name(name, 'listen', status)) return
+#ifdef FORTSTD_FORTOS
+        ! The kernel keeps the names and forgets them with their program
+        call conclude(net_listen_local(name, listener%handle), 'listen at ' // name, status)
+#else
         call file_open(listener%lock, name // '.lock', OPEN_READ_WRITE, status, CREATE_IF_MISSING, &
             permissions=int(o'600'))
         if (.not. status%ok()) return
@@ -109,6 +115,7 @@ contains
         else
             call file_close(listener%lock, other)
         end if
+#endif
     end subroutine network_listen_local
 
     logical function is_name(name, action, status)
@@ -131,15 +138,24 @@ contains
         call conclude(net_accept(listener%handle, deadline_of(limit), connection%handle), 'accept', status)
     end subroutine network_accept
 
-    subroutine network_send(connection, text, status, limit)
+    subroutine network_send(connection, text, status, limit, memory)
         !! Returns once the system has taken all of `text`. That does not mean
         !! that the other side has it. After an error or the limit a part may
-        !! have been sent, so the connection is only good for closing.
+        !! have been sent, so the connection is only good for closing. A local
+        !! connection takes the right to `memory` along, which arrives with the
+        !! text (`event%memory`). Elsewhere than on FortOS its name is enough.
         type(connection_t), intent(in) :: connection
         character(*), intent(in) :: text
         type(status_t), intent(out) :: status
         integer(int64), intent(in), optional :: limit
+        type(shared_memory_t), intent(in), optional :: memory
         if (.not. is_open(connection%handle, 'send', status)) return
+#ifdef FORTSTD_FORTOS
+        if (present(memory)) then
+            call conclude(net_send(connection%handle, text, deadline_of(limit), memory%handle), 'send', status)
+            return
+        end if
+#endif
         call conclude(net_send(connection%handle, text, deadline_of(limit)), 'send', status)
     end subroutine network_send
 

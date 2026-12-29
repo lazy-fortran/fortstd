@@ -3,6 +3,9 @@ module fortstd_network_fortos
     !! Local connections and queues on FortOS (kernel operations 51..53, 57..58).
     use iso_c_binding, only: c_int, c_loc
     use iso_fortran_env, only: int64
+    use fortstd_network_types, only: NET_LATE, NET_NOBODY
+    use fortstd_system, only: time_steady
+    use fortstd_wait_fortos, only: system_call, sleep_fortos, wait_among, ITEM_READ
     implicit none
     private
 
@@ -10,15 +13,9 @@ module fortstd_network_fortos
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
     public :: net_open_datagrams, net_send_to, net_receive_from
 
-    integer(c_int), parameter :: MISSING = 1, BUSY = 11, CLOSED = 32
-
-    interface
-        subroutine fortrt_system_call(number, a, b, c, d, e, f, result)
-            import :: int64
-            integer(int64), intent(in) :: number, a, b, c, d, e, f
-            integer(int64), intent(out) :: result
-        end subroutine fortrt_system_call
-    end interface
+    integer(c_int), parameter :: MISSING = 1, IN_USE = 98, CLOSED = 32
+    integer(int64), parameter :: PROCESSES = 5, AT_ONCE = 1, NOT_YET = -2
+    integer(int64), parameter :: PART = 65536, MILLISECOND = 1000000_int64
 
 contains
 
@@ -42,71 +39,79 @@ contains
         character(*), intent(in), target :: name
         integer(int64), intent(in) :: deadline
         integer(int64), intent(inout) :: handle
-        integer(int64) :: r
-        call fortrt_system_call(58_int64, 5_int64, transfer(c_loc(name), 0_int64), &
-            len(name, int64), 0_int64, 0_int64, 0_int64, r)
-        if (r < 16) then
-            e = MISSING
-            return
-        end if
-        handle = r
+        integer(int64) :: answer
+        associate (unused => deadline); end associate
+        answer = system_call(58, PROCESSES, transfer(c_loc(name), 0_int64), len(name, int64))
+        e = NET_NOBODY
+        if (answer < 16) return
+        handle = answer
         e = 0
     end function net_connect_local
 
     integer(c_int) function net_listen_local(name, handle) result(e)
         character(*), intent(in), target :: name
         integer(int64), intent(inout) :: handle
-        integer(int64) :: r
-        call fortrt_system_call(57_int64, 5_int64, transfer(c_loc(name), 0_int64), &
-            len(name, int64), 0_int64, 0_int64, 0_int64, r)
-        if (r < 16) then
-            e = MISSING
-            return
-        end if
-        handle = r
+        integer(int64) :: answer
+        answer = system_call(57, PROCESSES, transfer(c_loc(name), 0_int64), len(name, int64))
+        e = IN_USE
+        if (answer < 16) return
+        handle = answer
         e = 0
     end function net_listen_local
+
+    logical function has_come(handle, deadline)
+        !! Something to read, also the end. No: the time is over.
+        integer(int64), intent(in) :: handle, deadline
+        integer(int64) :: time
+        time = -1
+        if (deadline >= 0) time = max(0_int64, deadline - time_steady())
+        has_come = wait_among(reshape([ITEM_READ, handle], [2, 1]), time) > 0
+    end function has_come
 
     integer(c_int) function net_accept(listener, deadline, handle) result(e)
         integer(int64), intent(in) :: listener, deadline
         integer(int64), intent(inout) :: handle
-        integer(int64), target :: recvh(1)
-        character(len=1), target :: dummy(1)
-        integer(int64) :: r, flags
-        recvh(1) = 0
-        flags = merge(1_int64, 0_int64, deadline == 0)
-        call fortrt_system_call(52_int64, listener, transfer(c_loc(dummy), 0_int64), 0_int64, &
-            transfer(c_loc(recvh), 0_int64), flags, 0_int64, r)
-        if (r == -2) then
-            e = BUSY
-            return
-        end if
-        if (recvh(1) < 16) then
-            e = CLOSED
-            return
-        end if
-        handle = recvh(1)
+        integer(int64), target :: passed
+        character(len=1), target :: nothing
+        integer(int64) :: answer
+        e = NET_LATE
+        if (.not. has_come(listener, deadline)) return
+        passed = 0
+        answer = system_call(52, listener, transfer(c_loc(nothing), 0_int64), 0_int64, &
+            transfer(c_loc(passed), 0_int64), AT_ONCE)
+        e = CLOSED
+        if (answer < 0 .or. passed < 16) return
+        handle = passed
         e = 0
     end function net_accept
 
-    integer(c_int) function net_send(handle, text, deadline) result(e)
+    integer(c_int) function net_send(handle, text, deadline, memory) result(e)
+        !! `memory` goes with the first bytes.
         integer(int64), intent(in) :: handle, deadline
         character(*), intent(in), target :: text
-        integer(int64) :: r, done, chunk, flags
+        integer(int64), intent(in), optional :: memory
+        integer(int64) :: sent, done, n, passed
         done = 0
-        flags = merge(1_int64, 0_int64, deadline == 0)
+        passed = 0
+        if (present(memory)) passed = memory
+        n = PART
         do while (done < len(text, int64))
-            chunk = min(len(text, int64) - done, 65536_int64)
-            call fortrt_system_call(51_int64, handle, transfer(c_loc(text), 0_int64) + done, &
-                chunk, 0_int64, flags, 0_int64, r)
-            if (r == -2) then
-                e = BUSY
-                return
-            else if (r < 0) then
-                e = CLOSED
-                return
+            n = min(n, len(text, int64) - done)
+            sent = system_call(51, handle, transfer(c_loc(text), 0_int64) + done, n, passed, AT_ONCE)
+            if (sent == NOT_YET) then
+                ! A part may fit where the whole one does not
+                if (n > 1) n = n / 2
+                if (n > 1) cycle
+                e = NET_LATE
+                if (deadline >= 0 .and. time_steady() >= deadline) return
+                call sleep_fortos(MILLISECOND)
+                n = PART
+                cycle
             end if
-            done = done + r
+            e = CLOSED
+            if (sent < 0) return
+            done = done + sent
+            passed = 0
         end do
         e = 0
     end function net_send
@@ -115,21 +120,13 @@ contains
         integer(int64), intent(in) :: handle, deadline
         character(*), intent(inout), target :: buffer
         integer(int64), intent(inout) :: got
-        integer(int64) :: r, flags
-        flags = merge(1_int64, 0_int64, deadline == 0)
-        call fortrt_system_call(52_int64, handle, transfer(c_loc(buffer), 0_int64), &
-            len(buffer, int64), 0_int64, flags, 0_int64, r)
-        if (r == -2) then
-            got = 0
-            e = BUSY
-            return
-        else if (r < 0) then
-            got = 0
-            e = CLOSED
-            return
-        end if
-        got = r
+        e = NET_LATE
+        if (.not. has_come(handle, deadline)) return
+        got = system_call(52, handle, transfer(c_loc(buffer), 0_int64), len(buffer, int64), 0_int64, AT_ONCE)
         e = 0
+        if (got >= 0) return
+        got = 0
+        e = CLOSED
     end function net_receive
 
     integer(c_int) function net_open_datagrams(address, group, port, handle, actual_port, family) result(e)
@@ -152,6 +149,7 @@ contains
         character(*), intent(inout) :: buffer, host
         integer(int64), intent(inout) :: got
         integer, intent(inout) :: port
+        buffer = ''
         e = MISSING
     end function net_receive_from
 
@@ -162,9 +160,8 @@ contains
 
     integer(c_int) function net_close(handle) result(e)
         integer(int64), intent(in) :: handle
-        integer(int64) :: r
-        call fortrt_system_call(53_int64, handle, 0_int64, 0_int64, 0_int64, 0_int64, 0_int64, r)
         e = 0
+        if (system_call(53, handle) /= 0) e = CLOSED
     end function net_close
 #endif
 end module fortstd_network_fortos

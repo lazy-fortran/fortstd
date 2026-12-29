@@ -67,7 +67,8 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
       `fortstd_file.c` is deleted.
 - [x] Users of this part without own code for it: dat, fluff, fo (`fo_fs.c` deleted), fortcov, FortEdit, fortfem, FortFont, fortjam, FortOffice,
       fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fx (cache and temporary folders) and tx.
-- [x] Programs: start, stop, consumption, end with the caller, queue for waiting. Linux, macOS and Windows, the browser reports `unsupported`.
+- [x] Programs: start, stop, consumption, end with the caller, queue for waiting. Linux, macOS and Windows. On FortOS with queues of its
+      kernel, without folder, environment and measured consumption. The browser reports `unsupported`.
 - [x] Watching folders as a source of the queue. Linux, macOS and Windows.
 - [x] Files mapped into memory, read and written from any variable, and loops in threads, for fortio.
 - [ ] Common memory of two programs.
