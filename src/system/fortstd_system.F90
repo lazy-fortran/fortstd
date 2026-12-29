@@ -66,7 +66,7 @@ contains
     end function system_can
 
     pure function system_name() result(name)
-        !! linux, macos, windows or web, blank on every other system.
+        !! linux, macos, windows, web or fortos, blank on every other system.
         character(len=7) :: name
         name = ''
 #ifdef FORTSTD_LINUX
@@ -80,6 +80,9 @@ contains
 #endif
 #ifdef FORTSTD_WEB
         name = 'web'
+#endif
+#ifdef FORTSTD_FORTOS
+        name = 'fortos'
 #endif
     end function system_name
 
@@ -760,6 +763,10 @@ contains
         if (.not. usable(command, 'find program', status)) return
         if (scan(command, IN_A_FOLDER) > 0) then
             call take(command)
+#ifdef FORTSTD_FORTOS
+        else
+            path = command              ! the kernel knows its programs by name and says at the start if it has none
+#else
         else
             call get_environment_variable('PATH', length=n)
             allocate (character(len=n) :: folders)
@@ -776,6 +783,7 @@ contains
                 end if
                 first = last + 2
             end do
+#endif
         end if
         if (len(path) == 0) status = status_fail(STD_ERR_NOT_FOUND, 'find program ' // command // ': not found')
 

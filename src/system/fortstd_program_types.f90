@@ -88,6 +88,7 @@ module fortstd_program_types
         character(len=:), allocatable :: text   ! bytes of EVENT_DATA, name of what changed
         integer :: entry = 0                    ! KIND_... of what changed, 0 if the system does not say
         type(connection_t) :: connection        ! of EVENT_CONNECTED
+        integer(int64), allocatable :: memory(:) ! common memory that came with EVENT_DATA, for `shared_open`. FortOS only
         type(status_t) :: status                ! why a stream closed early or nobody was connected
     end type event_t
 

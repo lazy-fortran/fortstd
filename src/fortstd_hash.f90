@@ -1,6 +1,7 @@
 module fortstd_hash
     use, intrinsic :: iso_c_binding, only: c_char, c_int, c_ptr, c_null_ptr, c_associated
     use, intrinsic :: iso_fortran_env, only: int64
+    use fortstd_hash_native
     use fortstd_status, only: status_t
     use fortstd_system, only: file_t, file_info_t, file_open, file_info, file_read_at, file_close, &
         OPEN_READ, KIND_FOLDER
@@ -54,36 +55,6 @@ module fortstd_hash
     public :: sha256_hardware_available, sha256_hardware_digest
     public :: hash_to_hex, hash_combine
     public :: hash_state_init, hash_state_update, hash_state_final
-
-    interface
-        integer(c_int) function fortstd_c_sha256_available() bind(C)
-            import :: c_int
-        end function fortstd_c_sha256_available
-
-        integer(c_int) function fortstd_c_sha256_digest(data, n, out_hex) bind(C)
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: data(*)
-            integer(c_int), value :: n
-            character(kind=c_char), intent(out) :: out_hex(*)
-        end function fortstd_c_sha256_digest
-
-        type(c_ptr) function fortstd_c_sha256_stream_new() bind(C)
-            import :: c_ptr
-        end function fortstd_c_sha256_stream_new
-
-        integer(c_int) function fortstd_c_sha256_stream_update(ctx, data, n) bind(C)
-            import :: c_ptr, c_char, c_int
-            type(c_ptr), value :: ctx
-            character(kind=c_char), intent(in) :: data(*)
-            integer(c_int), value :: n
-        end function fortstd_c_sha256_stream_update
-
-        integer(c_int) function fortstd_c_sha256_stream_final(ctx, out_hex) bind(C)
-            import :: c_ptr, c_char, c_int
-            type(c_ptr), value :: ctx
-            character(kind=c_char), intent(out) :: out_hex(*)
-        end function fortstd_c_sha256_stream_final
-    end interface
 
     integer, save :: sha256_backend = -1
     !$omp threadprivate (sha256_backend)

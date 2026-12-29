@@ -9,7 +9,7 @@ module fortstd_host_none
     use fortstd_string, only: string_list_t
     use fortstd_system_types
 #ifdef FORTSTD_FORTOS
-    use fortstd_wait_fortos, only: sleep_fortos
+    use fortstd_wait_fortos, only: sleep_fortos, system_call
 #endif
     implicit none
     private
@@ -26,6 +26,10 @@ module fortstd_host_none
         host_set_handle_permissions, host_sync_disk, host_locks_shared, host_name_key
 
     integer(c_int), parameter :: MISSING = 1
+#ifdef FORTSTD_FORTOS
+    integer(c_int), parameter :: NOT_FOUND = 2, TOO_LONG = 7, NO_SUCH_HANDLE = 9, INVALID = 22, NO_ROOM = 23, &
+        CLOSED = 32, IN_USE = 98
+#endif
 
 contains
 
@@ -40,7 +44,12 @@ contains
 
     integer(c_int) function host_close(handle) result(e)
         integer(int64), intent(in) :: handle
+#ifdef FORTSTD_FORTOS
+        e = 0
+        if (system_call(53, handle) /= 0) e = NO_SUCH_HANDLE
+#else
         e = MISSING
+#endif
     end function host_close
 
     integer(c_int) function host_read(handle, offset, buffer, n, got) result(e)
@@ -48,6 +57,7 @@ contains
         character(kind=c_char), intent(inout) :: buffer(*)
         integer(int64), intent(out) :: got
         got = 0
+        buffer(1:n) = ' '
         e = MISSING
     end function host_read
 
@@ -239,6 +249,7 @@ contains
     integer(c_int) function host_random(buffer, n) result(e)
         character(kind=c_char), intent(inout) :: buffer(*)
         integer(int64), intent(in) :: n
+        buffer(1:n) = ' '
         e = MISSING
     end function host_random
 
@@ -352,17 +363,35 @@ contains
     logical function host_can(ability)
         integer, intent(in) :: ability
         host_can = .false.
+#ifdef FORTSTD_FORTOS
+        host_can = any(ability == [CAN_START_PROGRAMS, CAN_USE_NETWORK, CAN_USE_TERMINAL])
+#endif
     end function host_can
 
     integer function host_error_code(number) result(code)
         integer(c_int), intent(in) :: number
         code = STD_ERR_UNSUPPORTED
+#ifdef FORTSTD_FORTOS
+        if (number == NOT_FOUND) code = STD_ERR_NOT_FOUND
+        if (any(number == [TOO_LONG, NO_SUCH_HANDLE, INVALID])) code = STD_ERR_ARGUMENT
+        if (any(number == [NO_ROOM, CLOSED])) code = STD_ERR_IO
+        if (number == IN_USE) code = STD_ERR_BUSY
+#endif
     end function host_error_code
 
     subroutine host_error_text(number, text)
         integer(c_int), intent(in) :: number
         character(len=:), allocatable, intent(out) :: text
         text = 'fortstd was built without a version for this system'
+#ifdef FORTSTD_FORTOS
+        text = 'FortOS does not offer this'
+        if (number == NOT_FOUND) text = 'not there'
+        if (number == TOO_LONG) text = 'longer than FortOS takes'
+        if (any(number == [NO_SUCH_HANDLE, INVALID])) text = 'nothing that FortOS takes'
+        if (number == CLOSED) text = 'the other side has gone'
+        if (number == IN_USE) text = 'the name is taken'
+        if (number == NO_ROOM) text = 'FortOS has no room for more'
+#endif
     end subroutine host_error_text
 
     subroutine host_temporary_folder(path)

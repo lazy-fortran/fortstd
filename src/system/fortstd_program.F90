@@ -13,9 +13,10 @@ module fortstd_program
     use fortstd_network_types, only: connection_t, listener_t
     use fortstd_terminal_types, only: terminal_t, terminal_size_t
     use fortstd_host
-    ! As in fortstd_host, one of the three has contents.
+    ! As in fortstd_host, only one of them has contents.
     use fortstd_program_posix
     use fortstd_program_windows
+    use fortstd_program_fortos
     use fortstd_program_none
     implicit none
     private
