@@ -163,7 +163,16 @@ contains
         type(job_t) :: job
         type(program_result_t) :: result
         character(len=:), allocatable :: output, complaint
+        character(len=20) :: user
         can_install = system_name() == 'windows'
+        if (system_name() == 'macos') then              ! only while the user is logged in
+            write (user, '(i0)') system_user_id()
+            job%program = 'launchctl'
+            call job%arguments%push('print')
+            call job%arguments%push('gui/' // trim(user))
+            call program_run(job, result, status, output=output, error=complaint, limit=10 * SECOND)
+            can_install = status%ok() .and. result%exit_code == 0
+        end if
         if (system_name() /= 'linux') return
         job%program = 'systemctl'
         call job%arguments%push('--user')

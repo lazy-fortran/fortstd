@@ -19,7 +19,7 @@ module fortstd_service
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system, only: file_exists, file_remove, file_write_all, folder_create, program_own, system_catch_stop, &
-        system_user_id
+        system_user_id, time_sleep, time_steady
     ! As in fortstd_host, one of them has contents.
     use fortstd_service_posix
     use fortstd_service_windows
@@ -32,7 +32,7 @@ module fortstd_service
     public :: service_install, service_remove, service_start, service_stop, service_state
     public :: systemd_unit, launchd_list, command_line
 
-    character(*), parameter :: LF = new_line('a')
+    character(*), parameter :: LF = new_line('a'), TAB = achar(9)
     integer, parameter :: LONGEST_START = 60
 #ifdef FORTSTD_MACOS
     logical, parameter :: IS_MACOS = .true.
@@ -141,7 +141,7 @@ contains
     end subroutine service_remove
 
     subroutine service_start(service, status)
-        !! Returns when it has called `service_ready`, on macOS at once.
+        !! Returns when it has called `service_ready`, on macOS when it runs.
         type(service_t), intent(in) :: service
         type(status_t), intent(out) :: status
         call switch(service, .true., status)
@@ -177,8 +177,26 @@ contains
         else
             call run('launchctl', words(['bootout']), status, text // '/' // service%name)
         end if
+        if (status%ok()) call wait_for_launchd(service, on, status)
 #endif
     end subroutine switch
+
+    subroutine wait_for_launchd(service, on, status)
+        !! `launchctl` returns while the program still starts or stops.
+        type(service_t), intent(in) :: service
+        logical, intent(in) :: on
+        type(status_t), intent(out) :: status
+        integer(int64) :: deadline
+        integer :: state
+        deadline = time_steady() + 1000000000_int64 * merge(LONGEST_START, service%patience, on)
+        do
+            call service_state(service, state, status)
+            if (.not. status%ok() .or. state == SERVICE_STOPPED .or. (on .and. state == SERVICE_RUNNING)) return
+            if (time_steady() > deadline) exit
+            call time_sleep(50000000_int64)
+        end do
+        status = status_fail(STD_ERR_IO, service%name // trim(merge(' does not start', ' does not stop ', on)))
+    end subroutine wait_for_launchd
 
     subroutine service_state(service, state, status)
         type(service_t), intent(in) :: service
@@ -199,7 +217,9 @@ contains
         if (IS_MACOS) then
             call launchd_domain(service, text)
             call run('launchctl', words(['print']), status, text // '/' // service%name, output=file)
-            if (status%ok() .and. index(file, 'state = running') > 0) state = SERVICE_RUNNING
+            if (status%ok()) state = SERVICE_CHANGING
+            if (index(file, LF // TAB // 'state = running' // LF) > 0) state = SERVICE_RUNNING
+            if (index(file, LF // TAB // 'state = not running' // LF) > 0) state = SERVICE_STOPPED
             status = status_t()
         else
             call systemctl(service, 'show', status, service%name // '.service', '--property=ActiveState', text)
