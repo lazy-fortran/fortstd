@@ -2,7 +2,7 @@ program test_system
     !! The system interface against the operating system itself: one set of
     !! tests for all systems. Values the interface reports are compared with
     !! what standard Fortran sees or with what was set before.
-    use iso_c_binding, only: c_null_char, c_loc
+    use iso_c_binding, only: c_null_char, c_loc, c_int, c_int64_t
     use iso_fortran_env, only: int8, int64, real64
     use fortstd_authorities, only: system_authorities
     use fortstd_status
@@ -178,6 +178,7 @@ contains
             call test_assert(suite, st%ok() .and. info%occupied >= MIB .and. info%occupied < MIB + MIB / 4, &
                 'bytes on the disk')
         end if
+        if (system_name() == 'linux') call test_forgotten(file, bytes)
         if (system_name() /= 'web') call test_freed_part(file, bytes)
         call file_resize(file, 0_int64, st)
         call file_resize(file, MIB, st)
@@ -188,6 +189,33 @@ contains
         call file_close(file, st)
         call file_remove('random', st, top)
     end subroutine test_occupied
+
+    subroutine test_forgotten(file, bytes)
+        !! Linux drops the file from memory. Then it is not at hand until it was
+        !! read, unless the folder itself is one in memory.
+        type(file_t), intent(in) :: file
+        character(*), intent(in) :: bytes
+        character(len=len(bytes)) :: now
+        integer(int64) :: got
+        logical :: was_at_hand, is_at_hand
+#ifdef FORTSTD_LINUX
+        interface
+            integer(c_int) function forget(handle, offset, n, advice) bind(C, name='posix_fadvise')
+                import :: c_int, c_int64_t
+                integer(c_int), value :: handle, advice
+                integer(c_int64_t), value :: offset, n
+            end function forget
+        end interface
+        if (forget(int(file%handle, c_int), 0_c_int64_t, 0_c_int64_t, 4_c_int) /= 0) return
+#endif
+        call file_read_at_hand(file, 0_int64, now, len(now, int64), got, was_at_hand, st)
+        call test_assert(suite, st%ok() .and. (.not. was_at_hand .or. now == bytes), 'a file that is not in memory', message(st))
+        print '(a, l1)', 'a forgotten file was in memory: ', was_at_hand
+        call file_read_at(file, 0_int64, now, len(now, int64), got, st)
+        now = ' '
+        call file_read_at_hand(file, 0_int64, now, len(now, int64), got, is_at_hand, st)
+        call test_assert(suite, st%ok() .and. is_at_hand .and. now == bytes, 'at hand after it was read', message(st))
+    end subroutine test_forgotten
 
     subroutine test_freed_part(file, bytes)
         !! The second quarter goes, and its neighbours and the size stay.
@@ -215,6 +243,7 @@ contains
         character(len=10) :: buffer
         character(len=:), allocatable :: plain
         integer(int64) :: got
+        logical :: is_at_hand
         integer :: unit, ios
         call file_open(file, 'data', OPEN_READ_WRITE, st, MUST_CREATE, int(o'640'), top)
         call test_assert(suite, st%ok(), 'create a file', message(st))
@@ -227,6 +256,10 @@ contains
         call file_read_at(file, 3_int64, buffer, 10_int64, got, st)
         call test_assert(suite, st%ok() .and. got == 7, 'read to the end of the file', message(st))
         call test_assert_equal_str(suite, '3ab6789---', buffer, 'read from the middle')
+        buffer = '----------'
+        call file_read_at_hand(file, 3_int64, buffer, 10_int64, got, is_at_hand, st)
+        call test_assert(suite, st%ok() .and. is_at_hand .and. got == 7, 'what was just written is at hand', message(st))
+        call test_assert_equal_str(suite, '3ab6789---', buffer, 'read at hand')
         call file_resize(file, 5_int64, st)
         call test_assert(suite, st%ok(), 'cut a file', message(st))
         call file_info(file, info, st)

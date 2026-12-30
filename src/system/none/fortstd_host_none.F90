@@ -15,7 +15,7 @@ module fortstd_host_none
     implicit none
     private
 
-    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, &
+    public :: host_open, host_close, host_read, host_read_at_hand, host_write, host_map, host_unmap, host_sync, host_resize, &
         host_free_part, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
@@ -264,6 +264,16 @@ contains
         buffer(1:n) = ' '
         e = MISSING
     end function host_read
+
+    integer(c_int) function host_read_at_hand(handle, offset, buffer, n, got, is_at_hand) result(e)
+        !! host_read, since nothing here tells whether it has to wait
+        integer(int64), intent(in) :: handle, offset, n
+        character(kind=c_char), intent(inout) :: buffer(*)
+        integer(int64), intent(out) :: got
+        logical, intent(out) :: is_at_hand
+        is_at_hand = .true.
+        e = host_read(handle, offset, buffer, n, got)
+    end function host_read_at_hand
 
     integer(c_int) function host_write(handle, offset, buffer, n, got) result(e)
         integer(int64), intent(in) :: handle, offset, n

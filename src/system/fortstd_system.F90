@@ -26,7 +26,7 @@ module fortstd_system
     public :: system_can, system_cores, system_memory, system_memory_free, system_page_size, system_process_id, &
         system_parent_id, system_user_id, system_is_terminal, system_name, system_set_variable, &
         system_processor, system_catch_stop, system_stop_requested, process_identity
-    public :: file_open, file_close, file_read_at, file_write_at, file_read_into, file_write_from, &
+    public :: file_open, file_close, file_read_at, file_read_at_hand, file_write_at, file_read_into, file_write_from, &
         file_map, file_unmap, file_sync, file_resize, file_free_part, file_lock, &
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
         file_set_permissions, file_set_modified, file_remove, file_is_program, file_is_own
@@ -293,6 +293,30 @@ contains
         end do
         call report(status, e, 'read')
     end subroutine file_read_at
+
+    subroutine file_read_at_hand(file, offset, buffer, n, got, is_at_hand, status)
+        !! `file_read_at` that does not wait for the disk. Without `is_at_hand`
+        !! some of it is not in memory, and `file_read_at` brings it there. For
+        !! a thread that has a lock for which others wait. Where the system
+        !! does not tell, it may wait nevertheless.
+        type(file_t), intent(in) :: file
+        integer(int64), intent(in) :: offset, n
+        character(kind=c_char), intent(inout) :: buffer(*)
+        integer(int64), intent(out) :: got
+        logical, intent(out) :: is_at_hand
+        type(status_t), intent(out) :: status
+        integer(int64) :: part
+        integer(c_int) :: e
+        got = 0
+        e = 0
+        is_at_hand = .true.
+        do while (got < n)
+            e = host_read_at_hand(file%handle, offset + got, buffer(got + 1:n), n - got, part, is_at_hand)
+            if (e /= 0 .or. .not. is_at_hand .or. part == 0) exit
+            got = got + part
+        end do
+        call report(status, e, 'read')
+    end subroutine file_read_at_hand
 
     subroutine file_read_into(file, offset, buffer, n, got, status)
         !! `file_read_at` into the memory of any variable, for example c_loc(field).
