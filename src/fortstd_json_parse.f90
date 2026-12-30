@@ -588,7 +588,7 @@ contains
                     error_offset = escape_start
                     return
                 end if
-                call put(utf8(code))
+                call put_code(code)
             case default
                 error_offset = escape_start
                 return
@@ -604,6 +604,24 @@ contains
             buf(n + 1:n + len(s)) = s
             n = n + len(s)
         end subroutine put
+
+        ! No function that returns a text, since gfortran keeps the length of
+        ! its result in one place for all threads (GCC bug 113797).
+        subroutine put_code(code)
+            integer, intent(in) :: code
+            if (code < 128) then
+                call put(achar(code))
+            else if (code < 2048) then
+                call put(achar(192 + code / 64) // achar(128 + mod(code, 64)))
+            else if (code < 65536) then
+                call put(achar(224 + code / 4096) // &
+                    achar(128 + mod(code / 64, 64)) // achar(128 + mod(code, 64)))
+            else
+                call put(achar(240 + code / 262144) // &
+                    achar(128 + mod(code / 4096, 64)) // &
+                    achar(128 + mod(code / 64, 64)) // achar(128 + mod(code, 64)))
+            end if
+        end subroutine put_code
 
     end subroutine strict_string
 
@@ -621,24 +639,6 @@ contains
         end do
         is_hex_string = .true.
     end function is_hex_string
-
-    pure function utf8(code) result(value)
-        integer, intent(in) :: code
-        character(len=:), allocatable :: value
-
-        if (code < 128) then
-            value = achar(code)
-        else if (code < 2048) then
-            value = achar(192 + code / 64) // achar(128 + mod(code, 64))
-        else if (code < 65536) then
-            value = achar(224 + code / 4096) // &
-                achar(128 + mod(code / 64, 64)) // achar(128 + mod(code, 64))
-        else
-            value = achar(240 + code / 262144) // &
-                achar(128 + mod(code / 4096, 64)) // &
-                achar(128 + mod(code / 64, 64)) // achar(128 + mod(code, 64))
-        end if
-    end function utf8
 
     subroutine json_event_init(event)
         type(json_event_t), intent(inout) :: event
