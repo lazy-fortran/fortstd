@@ -8,6 +8,7 @@ program test_fortos
     use fortstd_program
     use fortstd_shared
     use fortstd_status
+    use fortstd_string, only: string_list_t
     use fortstd_system
     use fortstd_terminal
     use fortstd_wait_fortos, only: wait_for_any
@@ -32,6 +33,7 @@ program test_fortos
         call test_terminal()
         call test_window()
         call test_waiting()
+        call test_files()
         if (failures == 0) print "(a)", "All of fortstd works"
         if (failures > 0) print "(a)", "Not all of fortstd works"
         flush (6)
@@ -213,6 +215,8 @@ contains
         end do
         call check(text == "one two " .and. size(came) == 2, "two messages with common memory")
         if (size(came) /= 2) return
+        call shared_open(picture, "", 2 * BYTES, .false., status, handle_in=came(1))
+        call check(.not. status%ok(), "a memory that is smaller than its giver says")
         call shared_open(picture, "", BYTES, .false., status, handle_in=came(1))
         call shared_open(note, "", 100_int64, .true., status, handle_in=came(2))
         call shared_bytes(picture, a)
@@ -264,6 +268,78 @@ contains
         call check(.not. wait_for_any(SECOND / 10, .false.), "a closed queue wakes nobody")
         call queue_close(queue, status)
     end subroutine test_waiting
+
+    subroutine test_files()
+        type(status_t) :: status, other
+        type(file_t) :: file, before
+        type(file_info_t) :: info
+        type(string_list_t) :: names
+        integer, allocatable :: kinds(:)
+        character(len=:), allocatable :: long, text
+        character(len=5) :: some
+        integer(int64) :: got
+        integer :: k
+        call folder_create("/written/deep", status, parents=.true.)
+        call check(status%ok(), "folders: " // text_of(status))
+        allocate (character(len=2500000) :: long)
+        do k = 1, len(long)
+            long(k:k) = achar(modulo(k * 7 + k / 251, 256))
+        end do
+        call write_whole("/written/small", "few bytes", status)
+        call check(status%ok(), "a small file: " // text_of(status))
+        call write_whole("/written/deep/long", long, status)
+        call check(status%ok(), "a long file: " // text_of(status))
+        call file_read_all("/written/small", text, status)
+        call check(text == "few bytes", "the small one again")
+        call file_read_all("/written/deep/long", text, status)
+        call check(len(text) == len(long), "all of the long one")
+        if (len(text) == len(long)) call check(text == long, "the long one again")
+        call file_open(before, "/written/deep/long", OPEN_READ, status)
+        call file_read_at(before, 1048574_int64, some, 5_int64, got, status)
+        call check(got == 5 .and. some == long(1048575:1048579), "a part from the middle")
+        call file_read_at(before, 2499998_int64, some, 5_int64, got, status)
+        call check(got == 2 .and. some(1:2) == long(2499999:2500000), "less at the end")
+        call file_open(file, "/written/deep/long", OPEN_READ_WRITE, status)
+        call file_write_at(file, 1_int64, "NEW", 3_int64, status)
+        call file_close(file, status)
+        call check(status%ok(), "a change in place: " // text_of(status))
+        call file_read_at(before, 0_int64, some, 5_int64, got, status)
+        call check(some == long(1:5), "who had it open before still reads the old one")
+        call file_close(before, status)
+        call file_read_all("/written/deep/long", text, status)
+        long(2:4) = "NEW"
+        call check(text == long, "the change alone")
+        call file_info("/written/deep/long", info, status)
+        call check(info%kind == KIND_FILE .and. info%size == 2500000 .and. abs(info%modified - time_now()) < 60 * SECOND, &
+            "its size and time")
+        call link_create("/written/deep", "/written/way", status)
+        call file_read_all("/written/way/long", text, status)
+        call check(status%ok() .and. len(text) == 2500000, "through a link")
+        call folder_list("/written", names, kinds, status)
+        call check(names%n == 3 .and. names%has("small") .and. names%has("deep") .and. names%has("way"), "a list")
+        if (names%n == 3) call check(all(kinds == [KIND_FOLDER, KIND_FILE, KIND_LINK]), "the kinds in it")
+        call name_rename("/written/small", "/written/deep/moved", status)
+        call file_read_all("/written/deep/moved", text, status)
+        call file_read_all("/written/small", text, other)
+        call check(status%ok() .and. other%code == STD_ERR_NOT_FOUND, "a new name")
+        call file_open(file, "/written/deep/moved", OPEN_WRITE, status, MUST_CREATE)
+        call check(status%code == STD_ERR_EXISTS, "what must be new is there already")
+        call folder_remove("/written/deep", status)
+        call check(.not. status%ok(), "a folder with something in it stays")
+        call folder_remove_tree("/written", status)
+        call file_info("/written", info, other)
+        call check(status%ok() .and. other%code == STD_ERR_NOT_FOUND, "all of it goes: " // text_of(status))
+    end subroutine test_files
+
+    subroutine write_whole(name, text, status)
+        character(*), intent(in) :: name, text
+        type(status_t), intent(out) :: status
+        type(file_t) :: file
+        call file_open(file, name, OPEN_WRITE, status, CREATE_OR_EMPTY)
+        if (.not. status%ok()) return
+        call file_write_at(file, 0_int64, text, len(text, int64), status)
+        if (status%ok()) call file_close(file, status)
+    end subroutine write_whole
 
     function text_of(status) result(text)
         type(status_t), intent(in) :: status

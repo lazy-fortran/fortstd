@@ -7,7 +7,8 @@ module fortstd_program_fortos
     use iso_fortran_env, only: int64
     use fortstd_program_types
     use fortstd_string, only: string_list_t
-    use fortstd_system_types, only: NO_HANDLE
+    use fortstd_files_fortos, only: host_open, host_handle_info, host_read, close_stored
+    use fortstd_system_types, only: NO_HANDLE, OPEN_READ, MUST_EXIST, file_info_t
     use fortstd_terminal_types, only: terminal_size_t
     use fortstd_wait_fortos, only: system_call, wait_add, wait_drop, wait_drop_all, wait_among, sleep_fortos, &
         ITEM_READ, ITEM_PROGRAM
@@ -22,6 +23,7 @@ module fortstd_program_fortos
     ! The error numbers are those of Linux, where one says the same
     integer(c_int), parameter :: MISSING = 1, NOT_FOUND = 2, TOO_LONG = 7, INVALID = 22, NO_ROOM = 23
 
+    character(*), parameter :: PROGRAMS = '/opt/fortos/bin/'
     integer, parameter :: NAME_LENGTH = 60, WORDS_LENGTH = 600
     integer(int64), parameter :: PROCESSES = 5, CONSOLE = 1
     integer(int64), parameter :: RIGHT_CONSOLE = 1, RIGHT_STORE = 4, RIGHT_START = 8
@@ -54,19 +56,26 @@ contains
         type(program_t), intent(inout) :: run
         type(request_t), target :: request
         integer(int64), target :: written
+        character(kind=c_char), allocatable, target :: code(:)
         integer(int64) :: theirs(3), process
-        integer :: k
+        integer :: k, first
+        first = index(job%program, '/', back=.true.) + 1
         e = INVALID
-        if (len(job%program) > NAME_LENGTH .or. any([job%input%kind, job%output%kind, job%error%kind] == STREAM_FILE)) return
+        if (len(job%program) - first >= NAME_LENGTH) return
+        if (any([job%input%kind, job%output%kind, job%error%kind] == STREAM_FILE)) return
         request%name = ' '
-        do k = 1, len(job%program)
-            request%name(k) = job%program(k:k)
+        do k = first, len(job%program)
+            request%name(k - first + 1) = job%program(k:k)
         end do
+        call read_code(job%program, code, e)
+        if (e /= 0) return
         call put_words(job%arguments, request%words, e)
         if (e /= 0) return
         call open_streams(job, run, theirs, e)
         if (e == 0) then
             request%number = 0
+            if (allocated(code)) request%number(1) = transfer(c_loc(code), 0_int64)
+            if (allocated(code)) request%number(2) = size(code)
             request%number(3) = transfer(c_loc(request), 0_int64)       ! nothing, but at an address
             if (job%input%kind == STREAM_SAME) request%number(4) = OWN_STREAM
             request%number(5) = request%number(3)
@@ -91,6 +100,33 @@ contains
         run%handle = process
         run%alert = process
     end function jobs_start
+
+    subroutine read_code(name, code, e)
+        !! A name without a folder is a program of `PROGRAMS`, else one of the
+        !! kernel, whose bytes are there already.
+        character(*), intent(in) :: name
+        character(kind=c_char), allocatable, intent(out) :: code(:)
+        integer(c_int), intent(out) :: e
+        type(file_info_t) :: info
+        integer(int64) :: handle, done, got
+        integer(c_int) :: ignored
+        logical :: is_name
+        is_name = index(name, '/') == 0
+        if (is_name) e = host_open(PROGRAMS // name, OPEN_READ, MUST_EXIST, 0, handle)
+        if (is_name .and. e /= 0) e = 0
+        if (is_name .and. handle == NO_HANDLE) return
+        if (.not. is_name) e = host_open(name, OPEN_READ, MUST_EXIST, 0, handle)
+        if (e /= 0) return
+        e = host_handle_info(handle, info)
+        if (e == 0) allocate (code(info%size))
+        done = 0
+        do while (e == 0 .and. done < info%size)
+            e = host_read(handle, done, code(done + 1:), info%size - done, got)
+            if (e == 0 .and. got == 0) e = INVALID
+            done = done + got
+        end do
+        ignored = close_stored(handle)
+    end subroutine read_code
 
     subroutine put_words(arguments, words, e)
         !! The kernel passes one text on, which the program splits at its blanks.

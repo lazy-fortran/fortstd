@@ -28,19 +28,20 @@ module fortstd_wait_fortos
 
 contains
 
-    integer(int64) function system_call(number, handle, a, b, c, d) result(answer)
+    integer(int64) function system_call(number, handle, a, b, c, d, e) result(answer)
         !! An operation of the kernel, see design/PROCESSES.md of FortOS.
         integer, intent(in) :: number
         integer(int64), intent(in) :: handle
-        integer(int64), intent(in), optional :: a, b, c, d
-        integer(int64) :: values(4)
+        integer(int64), intent(in), optional :: a, b, c, d, e
+        integer(int64) :: values(5)
         values = 0
         if (present(a)) values(1) = a
         if (present(b)) values(2) = b
         if (present(c)) values(3) = c
         if (present(d)) values(4) = d
+        if (present(e)) values(5) = e
         call fortrt_system_call(int(number, int64), handle, values(1), values(2), values(3), values(4), &
-            0_int64, answer)
+            values(5), answer)
     end function system_call
 
     pure integer(int64) function ticks_of(time) result(ticks)
