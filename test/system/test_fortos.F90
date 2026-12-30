@@ -34,6 +34,7 @@ program test_fortos
         call test_window()
         call test_waiting()
         call test_files()
+        call test_random()
         if (failures == 0) print "(a)", "All of fortstd works"
         if (failures > 0) print "(a)", "Not all of fortstd works"
         flush (6)
@@ -330,6 +331,26 @@ contains
         call file_info("/written", info, other)
         call check(status%ok() .and. other%code == STD_ERR_NOT_FOUND, "all of it goes: " // text_of(status))
     end subroutine test_files
+
+    subroutine test_random()
+        character(len=4096) :: bytes
+        character(len=:), allocatable :: text
+        type(status_t) :: status
+        integer :: counts(0:255), k
+        call random_bytes(bytes, len(bytes, int64), status)
+        call check(status%ok(), "random bytes: " // text_of(status))
+        counts = 0
+        do k = 1, len(bytes)
+            counts(iachar(bytes(k:k))) = counts(iachar(bytes(k:k))) + 1
+        end do
+        ! Of 16 expected each. Equal chances give more than 50, or leave out 5 values, in less than one of a billion runs
+        call check(maxval(counts) <= 50 .and. count(counts == 0) < 5, "all values come, none too often")
+        call file_write_all("/tested whole", "replaced at once", status)
+        call check(status%ok(), "a file by its temporary name: " // text_of(status))
+        call file_read_all("/tested whole", text, status)
+        call check(text == "replaced at once", "and its content")
+        call file_remove("/tested whole", status)
+    end subroutine test_random
 
     subroutine write_whole(name, text, status)
         character(*), intent(in) :: name, text

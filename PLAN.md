@@ -64,7 +64,7 @@ foreign handle returns an error instead of crashing.
 files, folders, clock and random bytes with its step K3, programs, waiting and limits with K4, network with K5.
 
 - [x] Types, status codes and abilities. Linux, macOS, Windows and browser: files, folders, clock, random bytes, search for programs.
-      `fortstd_file.c` is deleted. On FortOS files and folders of its store. Random bytes are missing there.
+      `fortstd_file.c` is deleted. On FortOS files and folders of its store and random bits of the processor.
 - [x] Users of this part without own code for it: dat, fluff, fo (`fo_fs.c` deleted), fortcov, FortEdit, fortfem, FortFont, fortjam, FortOffice,
       fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fx (cache and temporary folders) and tx.
 - [x] Programs: start, stop, consumption, end with the caller, queue for waiting. Linux, macOS and Windows. On FortOS with queues of its
