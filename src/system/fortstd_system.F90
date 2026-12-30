@@ -27,7 +27,7 @@ module fortstd_system
         system_parent_id, system_user_id, system_is_terminal, system_name, system_set_variable, &
         system_processor, system_catch_stop, system_stop_requested, process_identity
     public :: file_open, file_close, file_read_at, file_write_at, file_read_into, file_write_from, &
-        file_map, file_unmap, file_sync, file_resize, file_lock, &
+        file_map, file_unmap, file_sync, file_resize, file_free_part, file_lock, &
         file_unlock, file_info, file_exists, file_read_all, file_write_all, file_copy, &
         file_set_permissions, file_set_modified, file_remove, file_is_program, file_is_own
     public :: folder_open, folder_close, folder_exists, folder_list, folder_create, folder_remove, &
@@ -381,6 +381,16 @@ contains
         type(status_t), intent(out) :: status
         call report(status, host_resize(file%handle, size), 'change size')
     end subroutine file_resize
+
+    subroutine file_free_part(file, offset, length, status)
+        !! The bytes read as zeros and occupy no room on the disk, and the size
+        !! stays. Both numbers are multiples of 4096. Without support by the
+        !! system or its file system it fails and the content stays.
+        type(file_t), intent(in) :: file
+        integer(int64), intent(in) :: offset, length
+        type(status_t), intent(out) :: status
+        call report(status, host_free_part(file%handle, offset, length), 'free a part')
+    end subroutine file_free_part
 
     subroutine file_lock(file, status, shared, wait)
         !! An advisory lock that every program must ask for. Without `wait` the

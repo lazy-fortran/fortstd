@@ -11,7 +11,8 @@ module fortstd_host_posix
     implicit none
     private
 
-    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, host_lock, &
+    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, &
+        host_free_part, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
@@ -244,6 +245,27 @@ module fortstd_host_posix
             integer(c_int64_t), value :: length
             integer(c_int) :: rc
         end function c_ftruncate
+
+#ifdef FORTSTD_LINUX
+        function c_fallocate(fd, mode, offset, length) bind(C, name='fallocate') result(rc)
+            import :: c_int, c_int64_t
+            integer(c_int), value :: fd, mode
+            integer(c_int64_t), value :: offset, length
+            integer(c_int) :: rc
+        end function c_fallocate
+#endif
+
+#ifdef FORTSTD_MACOS
+        ! The last value is a variable argument, which Apple's ARM processors
+        ! take from memory, so unused arguments fill the remaining registers.
+        function c_control_file(fd, command, r3, r4, r5, r6, r7, r8, what) bind(C, name='fcntl') result(rc)
+            import :: c_int, c_long, c_ptr
+            integer(c_int), value :: fd, command
+            integer(c_long), value :: r3, r4, r5, r6, r7, r8
+            type(c_ptr), value :: what
+            integer(c_int) :: rc
+        end function c_control_file
+#endif
 
         function c_flock(fd, operation) bind(C, name='flock') result(rc)
             import :: c_int
@@ -693,6 +715,29 @@ contains
             if (e /= EINTR) return
         end do
     end function host_resize
+
+    integer(c_int) function host_free_part(handle, offset, length) result(e)
+        integer(int64), intent(in) :: handle, offset, length
+#ifdef FORTSTD_LINUX
+        integer(c_int), parameter :: KEEP_SIZE = 1, PUNCH_HOLE = 2
+        do
+            e = outcome(c_fallocate(int(handle, c_int), KEEP_SIZE + PUNCH_HOLE, offset, length))
+            if (e /= EINTR) return
+        end do
+#elif defined(FORTSTD_MACOS)
+        integer(c_int), parameter :: F_PUNCHHOLE = 99
+        integer(c_int64_t), target :: part(3)
+        part = [0_int64, offset, length]
+        do
+            e = outcome(c_control_file(int(handle, c_int), F_PUNCHHOLE, 0_c_long, 0_c_long, 0_c_long, &
+                0_c_long, 0_c_long, 0_c_long, c_loc(part)))
+            if (e /= EINTR) return
+        end do
+#else
+        e = EINVAL
+        if (min(handle, offset, length) < 0) e = EPERM
+#endif
+    end function host_free_part
 
     integer(c_int) function host_lock(handle, exclusive, wait) result(e)
         integer(int64), intent(in) :: handle

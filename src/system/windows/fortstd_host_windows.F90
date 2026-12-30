@@ -11,7 +11,8 @@ module fortstd_host_windows
     implicit none
     private
 
-    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, host_lock, &
+    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, &
+        host_free_part, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
@@ -728,6 +729,19 @@ contains
         integer(c_int), parameter :: END_OF_FILE = 6
         e = outcome(w_set_info(int(handle, HND), END_OF_FILE, [int(size, c_int64_t)], 8_DW))
     end function host_resize
+
+    integer(c_int) function host_free_part(handle, offset, length) result(e)
+        integer(int64), intent(in) :: handle, offset, length
+        integer(DW), parameter :: SET_SPARSE = int(z'900C4', DW), SET_ZERO_DATA = int(z'980C8', DW)
+        integer(c_int64_t), target :: part(2)
+        integer(WC) :: nothing(1)
+        integer(DW) :: got
+        e = outcome(w_control(int(handle, HND), SET_SPARSE, c_null_ptr, 0_DW, nothing, 0_DW, got, c_null_ptr))
+        if (e /= 0) return
+        part = [offset, offset + length]
+        e = outcome(w_control(int(handle, HND), SET_ZERO_DATA, c_loc(part), 16_DW, nothing, 0_DW, got, &
+            c_null_ptr))
+    end function host_free_part
 
     integer(c_int) function host_lock(handle, exclusive, wait) result(e)
         !! Windows locks bytes against reading and writing by others too. The
