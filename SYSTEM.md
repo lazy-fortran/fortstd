@@ -46,7 +46,7 @@ About 40, chosen from the calls that fortsched, fo and fortweb make today.
 | file | open, close, read at position, write at position, both also from and to the memory of any variable, map into memory for reading, make permanent, state, change size, set permissions and time, lock, ownership, read whole, replace whole, copy, also with common blocks, make a whole disk permanent at once (Linux) |
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, compare names as the system does, free space, temporary folder. Planned: hard link |
 | program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, become another program, own file, arguments and environment in UTF-8, notice a request to stop. Planned: access and limits |
-| service | enter, remove, start, stop, state, and in the service: ready, end |
+| service | enter, remove, start, stop, state, read what was entered, and in the service: ready, end |
 | threads | loop over independent items in several threads, number of threads that a loop is worth, work in the background, lock |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
@@ -307,6 +307,7 @@ src/system/fortstd_system.F90      files, folders, clock
 src/system/fortstd_program.F90     programs and waiting
 src/system/fortstd_parallel.F90    loops in threads
 src/system/fortstd_service.F90     programs that the system starts
+src/system/fortstd_service_entries.f90  reads their entries
 src/system/fortstd_keeper.f90      a program that is replaced while it runs, with fortstd_versions.f90
 src/system/fortstd_network.F90     connections
 src/system/fortstd_ready.F90       many connections in one thread

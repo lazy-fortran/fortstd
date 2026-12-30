@@ -69,13 +69,47 @@ contains
         call service%arguments%push('<&>')
         call launchd_list(service, text)
         call check(index(text, '<string>&lt;&amp;&gt;</string>') > 0, 'signs of XML are written as such')
+        call read_back()
         service%name = '../passwd'
         call service_state(service, state, status)
         call check(status%code == STD_ERR_ARGUMENT, 'a path is no name')
     end subroutine entries
 
+    subroutine read_back()
+        !! What is written for each system is read as it was.
+        type(service_t) :: service, back
+        character(len=:), allocatable :: text
+        integer :: kind, i
+        service%name = 'example'
+        service%program = '/opt/my programs/example'
+        service%folder = '/var/100 % <a> & b'
+        call service%arguments%push('a "word" \ $HOME %h $$ %%')
+        call service%arguments%push('')
+        call service%arguments%push('ends with \')
+        call service%arguments%push('\\server\\"x"\\')
+        call service%arguments%push('<&> &amp; a' // LF // 'b')
+        do kind = 1, 3
+            back = service_t()
+            if (kind == 1) call systemd_unit(service, text)
+            if (kind == 1) call read_systemd_unit(text, back)
+            if (kind == 2) call launchd_list(service, text)
+            if (kind == 2) call read_launchd_list(text, back)
+            if (kind == 3) call command_line(service, .true., text)
+            if (kind == 3) call read_command_line(text, .true., back)
+            call check(back%program == service%program .and. back%arguments%n == service%arguments%n, 'its program is read')
+            do i = 1, min(back%arguments%n, service%arguments%n)
+                call check(back%arguments%items(i)%s == service%arguments%items(i)%s, &
+                    'and its argument: ' // back%arguments%items(i)%s)
+            end do
+            if (kind < 3) call check(back%folder == service%folder, 'and its folder')
+        end do
+        back = service_t()
+        call read_launchd_list('nothing of this kind', back)
+        call check(.not. allocated(back%program) .and. back%arguments%n == 0, 'a file of somebody else')
+    end subroutine read_back
+
     subroutine whole_life()
-        type(service_t) :: service
+        type(service_t) :: service, installed
         character(len=:), allocatable :: folder, name, text
         integer :: state
         if (.not. can_install()) then
@@ -98,6 +132,12 @@ contains
         call check(state == SERVICE_MISSING, 'it is not there at first')
         call service_install(service, status)
         call good('install')
+        installed%name = service%name
+        installed%for_computer = service%for_computer
+        call service_read(installed, status)
+        call good('read what was installed')
+        call check(installed%arguments%n == 3, 'with its arguments')
+        if (installed%arguments%n == 3) call check(installed%arguments%items(2)%s == folder, 'as they were')
         call service_state(service, state, status)
         call check(state == SERVICE_STOPPED, 'installed and not started')
         call service_start(service, status)
