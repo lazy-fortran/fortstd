@@ -1069,7 +1069,13 @@ contains
     subroutine folder_temporary(path)
         !! The folder that the system names for temporary files.
         character(len=:), allocatable, intent(out) :: path
+#ifdef FORTSTD_FORTOS
+        type(status_t) :: status
         call host_temporary_folder(path)
+        call folder_create(path, status, parents=.true.)            ! a new store has no folder for them
+#else
+        call host_temporary_folder(path)
+#endif
     end subroutine folder_temporary
 
     subroutine folder_create_temporary(prefix, path, status)
