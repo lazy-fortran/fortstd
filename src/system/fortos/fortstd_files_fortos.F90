@@ -8,7 +8,8 @@ module fortstd_files_fortos
     use iso_fortran_env, only: int64
     use fortstd_string, only: string_list_t
     use fortstd_system_types
-    use fortstd_wait_fortos, only: system_call, sleep_fortos
+    use fortstd_store_fortos, only: store_ask, HEAD_LENGTH
+    use fortstd_wait_fortos, only: sleep_fortos
     implicit none
     private
 
@@ -26,10 +27,10 @@ module fortstd_files_fortos
     ! Requests, and where their numbers stand in the head
     integer, parameter :: HASH_OF_VALUE = 3, CLAIM = 8, RELEASE = 9, FIND_PATH = 12, READ_CONTENT = 13, &
         LIST_PATH = 14, PUT_WHOLE = 21, BEGIN_VALUE = 22, ADD_PART = 23, FINISH_VALUE = 24, CHANGE_PATH = 32
-    integer, parameter :: AT_OPERATION = 2, AT_ROOM = 6, AT_EPOCH = 9, AT_FIRST = 10, HEAD_LENGTH = 16
-    integer(int64), parameter :: IS_DONE = 1, WAS_IN_USE = 2, STORE = 9
+    integer, parameter :: AT_OPERATION = 2, AT_ROOM = 6, AT_EPOCH = 9, AT_FIRST = 10
+    integer(int64), parameter :: IS_DONE = 1, WAS_IN_USE = 2
     integer(int64), parameter :: PART = 1048576, SMALL = 72         ! bytes in one message and in an entry itself
-    integer, parameter :: LARGEST_LIST = 16777216
+    integer, parameter :: USUAL_LIST = 1048576, LARGEST_LIST = 16777216
     integer, parameter :: FORMAT_BITS = 61440, FOLDER_MODE = 16384, FILE_MODE = 32768, LINK_MODE = 40960
     integer(int64), parameter :: TICK = 10000000_int64
     integer, parameter :: PATIENCE = 500                            ! ticks until another program has ended its change
@@ -52,7 +53,7 @@ module fortstd_files_fortos
     ! Handles of the kernel are small numbers
     integer(int64), parameter :: FIRST_HANDLE = 4096
     type(open_t), allocatable, save :: files(:)
-    integer(int64), save, target :: head(HEAD_LENGTH) = 0
+    integer(int64), save :: head(HEAD_LENGTH) = 0
 
 contains
 
@@ -65,8 +66,7 @@ contains
         character(*), intent(inout), target :: incoming
         integer(int64), intent(out) :: got
         head(AT_OPERATION) = operation
-        got = system_call(40, STORE, transfer(c_loc(head), 0_int64), transfer(c_loc(outgoing), 0_int64), &
-            len(outgoing, int64), transfer(c_loc(incoming), 0_int64), len(incoming, int64))
+        got = store_ask(head, c_loc(outgoing), len(outgoing, int64), c_loc(incoming), len(incoming, int64))
         e = 0
         if (got < 0 .or. head(AT_OPERATION) /= IS_DONE) e = INVALID
         if (got >= 0 .and. head(AT_OPERATION) == WAS_IN_USE) e = IN_USE
@@ -313,8 +313,7 @@ contains
         character(kind=c_char), intent(inout), target :: buffer(n)
         integer(int64) :: got
         head(AT_OPERATION) = READ_CONTENT
-        got = system_call(40, STORE, transfer(c_loc(head), 0_int64), transfer(c_loc(buffer), 0_int64), &
-            0_int64, transfer(c_loc(buffer), 0_int64), n)
+        got = store_ask(head, c_loc(buffer), 0_int64, c_loc(buffer), n)
         e = 0
         if (got /= n .or. head(AT_OPERATION) /= IS_DONE) e = INVALID
         if (e /= 0) n = 0
@@ -473,8 +472,13 @@ contains
         integer(int64) :: got
         integer :: at, length, n
         allocate (kinds(0))
-        allocate (character(len=LARGEST_LIST) :: list)
+        allocate (character(len=USUAL_LIST) :: list)
         e = request(LIST_PATH, folder%path, list, got)
+        if (e /= 0) then
+            deallocate (list)
+            allocate (character(len=LARGEST_LIST) :: list)
+            e = request(LIST_PATH, folder%path, list, got)
+        end if
         if (e /= 0) return
         n = 0
         at = 1
