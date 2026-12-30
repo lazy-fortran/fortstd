@@ -278,6 +278,10 @@ program test_parallel
     call parallel_do(ask_for_threads, int(k, int64), k, c_loc(table))
     call test_assert(suite, all(table%calls(:k) == 1), 'no more threads where all cores have work')
     table = table_t()
+    call parallel_do(ask_for_threads, int(k, int64), k, c_loc(table), waiting=.true.)
+    call test_assert(suite, all(table%calls(:k) == merge(system_cores(), 1, system_can(CAN_USE_THREADS))), &
+        'all cores while others only wait')
+    table = table_t()
     call parallel_do(ask_for_threads, 1_int64, 1, c_loc(table))
     call test_assert_equal_int(suite, merge(system_cores(), 1, system_can(CAN_USE_THREADS)), table%calls(1), &
         'all cores again after a loop')
