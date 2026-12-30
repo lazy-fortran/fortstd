@@ -12,18 +12,26 @@ module fortstd_threads_posix
 
     public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
     public :: host_lock_take, host_lock_give, LOCK_START
+    public :: host_thread_leave, host_bell_wait, host_bell_ring, BELL_START
 
     ! Both systems give fewer than 128 bytes to these records.
     integer, parameter :: WORDS = 16
     integer(c_size_t), parameter :: STACK = 8388608      ! macOS gives a new thread 512 KiB only
 #ifdef FORTSTD_MACOS
     integer(c_int64_t), parameter :: LOCK_START(WORDS) = [850045863_c_int64_t, spread(0_c_int64_t, 1, WORDS - 1)]
+    integer(c_int64_t), parameter :: BELL_START(WORDS) = [1018212795_c_int64_t, spread(0_c_int64_t, 1, WORDS - 1)]
     integer(c_intptr_t), parameter :: EVERY_LIBRARY = -2
 #else
     integer(c_int64_t), parameter :: LOCK_START(WORDS) = 0
+    integer(c_int64_t), parameter :: BELL_START(WORDS) = 0
     integer(c_intptr_t), parameter :: EVERY_LIBRARY = 0
+    integer(c_int), parameter :: STEADY = 1
 #endif
     integer(c_int64_t), target, save :: claim(WORDS) = LOCK_START
+
+    type, bind(C) :: timespec_t
+        integer(c_int64_t) :: seconds = 0, nanoseconds = 0
+    end type timespec_t
 
     abstract interface
         function question() bind(C) result(answer)
@@ -67,6 +75,54 @@ module fortstd_threads_posix
             type(c_ptr), value :: answer
             integer(c_int) :: e
         end function c_join
+
+        function c_leave(thread) bind(C, name='pthread_detach') result(e)
+            import :: c_int, c_intptr_t
+            integer(c_intptr_t), value :: thread
+            integer(c_int) :: e
+        end function c_leave
+
+        function c_wait(bell, mutex) bind(C, name='pthread_cond_wait') result(e)
+            import :: c_int, c_ptr
+            type(c_ptr), value :: bell, mutex
+            integer(c_int) :: e
+        end function c_wait
+
+        function c_ring(bell) bind(C, name='pthread_cond_signal') result(e)
+            import :: c_int, c_ptr
+            type(c_ptr), value :: bell
+            integer(c_int) :: e
+        end function c_ring
+
+        function c_ring_all(bell) bind(C, name='pthread_cond_broadcast') result(e)
+            import :: c_int, c_ptr
+            type(c_ptr), value :: bell
+            integer(c_int) :: e
+        end function c_ring_all
+
+#ifdef FORTSTD_MACOS
+        function c_wait_for(bell, mutex, time) bind(C, name='pthread_cond_timedwait_relative_np') result(e)
+            import :: c_int, c_ptr, timespec_t
+            type(c_ptr), value :: bell, mutex
+            type(timespec_t), intent(in) :: time
+            integer(c_int) :: e
+        end function c_wait_for
+#else
+        function c_wait_until(bell, mutex, clock, time) bind(C, name='pthread_cond_clockwait') result(e)
+            import :: c_int, c_ptr, timespec_t
+            type(c_ptr), value :: bell, mutex
+            integer(c_int), value :: clock
+            type(timespec_t), intent(in) :: time
+            integer(c_int) :: e
+        end function c_wait_until
+
+        function c_clock(which, time) bind(C, name='clock_gettime') result(e)
+            import :: c_int, timespec_t
+            integer(c_int), value :: which
+            type(timespec_t), intent(out) :: time
+            integer(c_int) :: e
+        end function c_clock
+#endif
 
         function c_lock(mutex) bind(C, name='pthread_mutex_lock') result(e)
             import :: c_int, c_ptr
@@ -129,6 +185,46 @@ contains
         integer(c_int) :: ignored
         ignored = c_unlock(c_loc(lock))
     end subroutine host_lock_give
+
+    subroutine host_thread_leave(thread)
+        integer(int64), intent(in) :: thread
+        integer(c_int) :: ignored
+        ignored = c_leave(int(thread, c_intptr_t))
+    end subroutine host_thread_leave
+
+    subroutine host_bell_wait(bell, lock, limit)
+        !! At most `limit` nanoseconds, or without a limit if it is negative.
+        integer(c_int64_t), intent(inout), target :: bell(WORDS), lock(WORDS)
+        integer(int64), intent(in) :: limit
+        integer(int64), parameter :: SECOND = 1000000000
+        type(timespec_t) :: time
+        integer(c_int) :: ignored
+        if (limit < 0) then
+            ignored = c_wait(c_loc(bell), c_loc(lock))
+            return
+        end if
+#ifdef FORTSTD_MACOS
+        time = timespec_t(limit / SECOND, modulo(limit, SECOND))
+        ignored = c_wait_for(c_loc(bell), c_loc(lock), time)
+#else
+        ignored = c_clock(STEADY, time)
+        time%nanoseconds = time%nanoseconds + modulo(limit, SECOND)
+        time%seconds = time%seconds + limit / SECOND + time%nanoseconds / SECOND
+        time%nanoseconds = modulo(time%nanoseconds, SECOND)
+        ignored = c_wait_until(c_loc(bell), c_loc(lock), STEADY, time)
+#endif
+    end subroutine host_bell_wait
+
+    subroutine host_bell_ring(bell, for_all)
+        integer(c_int64_t), intent(inout), target :: bell(WORDS)
+        logical, intent(in) :: for_all
+        integer(c_int) :: ignored
+        if (for_all) then
+            ignored = c_ring_all(c_loc(bell))
+        else
+            ignored = c_ring(c_loc(bell))
+        end if
+    end subroutine host_bell_ring
 
     logical function host_claim()
         !! Whether nobody holds the claim. It then belongs to the caller.

@@ -22,8 +22,8 @@ module fortstd_parallel
     private
 
     public :: parallel_do, parallel_threads, parallel_step
-    public :: background_start, background_done, background_wait, background_work
-    public :: lock_take, lock_give
+    public :: background_start, background_done, background_wait, background_leave, background_work
+    public :: lock_take, lock_give, bell_wait, bell_ring
 
     type, public :: lock_t
         !! What several threads change is touched only between `lock_take` and
@@ -31,6 +31,13 @@ module fortstd_parallel
         private
         integer(int64) :: words(16) = LOCK_START
     end type lock_t
+
+    type, public :: bell_t
+        !! Threads wait at it for something that a lock guards, until another
+        !! one has changed it and rings. It is never copied or moved either.
+        private
+        integer(int64) :: words(16) = BELL_START
+    end type bell_t
 
     abstract interface
         subroutine parallel_step(item, thread, context)
@@ -53,7 +60,7 @@ module fortstd_parallel
         type(c_ptr) :: context = c_null_ptr
         integer(int64) :: thread = NO_HANDLE
         type(lock_t) :: lock
-        logical :: done = .false.
+        logical :: done = .false., is_left = .false.
     end type task_t
 
     type, public :: background_t
@@ -202,15 +209,39 @@ contains
         deallocate (background%task)
     end subroutine background_wait
 
+    subroutine background_leave(background)
+        !! Instead of `background_wait`: the work goes on and nobody asks for
+        !! it any more. What it uses has to stay until the program ends or be
+        !! freed by the work itself.
+        type(background_t), intent(inout) :: background
+        integer(int64) :: thread
+        logical :: is_done
+        if (.not. associated(background%task)) return
+        thread = background%task%thread
+        call lock_take(background%task%lock)
+        is_done = background%task%done
+        background%task%is_left = .not. is_done
+        call lock_give(background%task%lock)
+        if (is_done) then
+            call background_wait(background)
+        else
+            call host_thread_leave(thread)
+            background%task => null()
+        end if
+    end subroutine background_leave
+
     recursive function run_task(argument) bind(C) result(nothing)
         type(c_ptr), value :: argument
         type(c_ptr) :: nothing
         type(task_t), pointer :: task
+        logical :: is_left
         call c_f_pointer(argument, task)
         call task%work(task%context)
         call lock_take(task%lock)
         task%done = .true.
+        is_left = task%is_left
         call lock_give(task%lock)
+        if (is_left) deallocate (task)
         nothing = c_null_ptr
     end function run_task
 
@@ -224,5 +255,28 @@ contains
         type(lock_t), intent(inout) :: lock
         call host_lock_give(lock%words)
     end subroutine lock_give
+
+    subroutine bell_wait(bell, lock, limit)
+        !! The caller has taken `lock` and has it again afterwards. Meanwhile
+        !! others can take it. The wait may also end without a ring, or after
+        !! `limit` nanoseconds, so look at what is awaited in a loop.
+        type(bell_t), intent(inout) :: bell
+        type(lock_t), intent(inout) :: lock
+        integer(int64), intent(in), optional :: limit
+        integer(int64) :: longest
+        longest = -1
+        if (present(limit)) longest = min(max(0_int64, limit), 2_int64**62)
+        call host_bell_wait(bell%words, lock%words, longest)
+    end subroutine bell_wait
+
+    subroutine bell_ring(bell, for_all)
+        !! One of the waiting threads goes on, or all of them.
+        type(bell_t), intent(inout) :: bell
+        logical, intent(in), optional :: for_all
+        logical :: every
+        every = .false.
+        if (present(for_all)) every = for_all
+        call host_bell_ring(bell%words, every)
+    end subroutine bell_ring
 
 end module fortstd_parallel

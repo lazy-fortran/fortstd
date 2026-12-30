@@ -20,9 +20,12 @@ module fortstd_network_posix
     public :: net_connect_local, net_listen_local, net_partner
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
     public :: net_open_datagrams, net_send_to, net_receive_from
+    ! for fortstd_sockets_posix
+    public :: addrinfo_t, find, make_socket, socket_error, c_connect, c_freeaddrinfo, c_send, c_receive, c_getnameinfo
+    public :: EINTR, EAGAIN, EINPROGRESS, ECONNREFUSED, MSG_NOSIGNAL, AS_NUMBERS
 
     integer(c_int), parameter :: SOCK_STREAM = 1, SOCK_DGRAM = 2, AF_INET = 2, IPPROTO_IP = 0, AI_PASSIVE = 1, SHUT_WR = 1, IPPROTO_IPV6 = 41, &
-        IPPROTO_TCP = 6, TCP_NODELAY = 1, BACKLOG = 128, EINTR = 4, AF_UNIX = 1, ENOENT = 2
+        IPPROTO_TCP = 6, TCP_NODELAY = 1, BACKLOG = 4096, EINTR = 4, AF_UNIX = 1, ENOENT = 2
 #ifdef FORTSTD_LINUX
     integer(c_int), parameter :: AF_INET6 = 10, SOL_SOCKET = 1, SO_REUSEADDR = 2, SO_ERROR = 4, &
         IPV6_V6ONLY = 26, EAGAIN = 11, EINPROGRESS = 115, ECONNABORTED = 103, MSG_NOSIGNAL = 16384, ECONNREFUSED = 111, &
@@ -569,17 +572,18 @@ contains
         if (c_shutdown(int(handle, c_int), SHUT_WR) /= 0) e = last_error()
     end function net_finish
 
-    integer(c_int) function find(host, port, hints, list) result(e)
+    integer(c_int) function find(host, port, hints, list, reason) result(e)
         character(*), intent(in) :: host
         integer, intent(in) :: port
         type(addrinfo_t), intent(in) :: hints
         type(c_ptr), intent(out) :: list
+        integer(c_int), intent(out), optional :: reason
         character(len=12) :: service
         write (service, '(i0)') port
-        e = 0
         list = c_null_ptr
-        if (c_getaddrinfo(host // c_null_char, trim(service) // c_null_char, hints, &
-            list) /= 0) e = NET_UNKNOWN_HOST
+        e = c_getaddrinfo(host // c_null_char, trim(service) // c_null_char, hints, list)
+        if (present(reason)) reason = e
+        if (e /= 0) e = NET_UNKNOWN_HOST
     end function find
 
     integer(c_int) function make_socket(item, fd) result(e)

@@ -17,11 +17,15 @@ module fortstd_network_windows
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close, &
         net_accept_begin, net_accept_end
     public :: net_open_datagrams, net_send_to, net_receive_from
+    ! for fortstd_sockets_windows
+    public :: addrinfo_t, find, make_socket, socket_error, load, s_connect, s_freeaddrinfo, s_send, s_receive, &
+        s_getnameinfo, s_error, s_control_block, s_partner
+    public :: WOULD_BLOCK, REFUSED, AS_NUMBERS
 
     integer, parameter :: DW = c_int32_t, HND = c_intptr_t
     integer(HND), parameter :: INVALID = -1
     integer(c_int), parameter :: AF_INET6 = 23, SOCK_STREAM = 1, SOCK_DGRAM = 2, AF_INET = 2, IPPROTO_IP = 0, IP_ADD_MEMBERSHIP = 12, &
-        SO_REUSEADDR = 4, AS_NUMBERS = 10, AI_PASSIVE = 1, SD_SEND = 1, BACKLOG = 128, &
+        SO_REUSEADDR = 4, AS_NUMBERS = 10, AI_PASSIVE = 1, SD_SEND = 1, BACKLOG = 4096, &
         SOL_SOCKET = 65535, SO_EXCLUSIVEADDRUSE = -5, SO_ERROR = 4103, SO_UPDATE_ACCEPT_CONTEXT = 28683, &
         IPPROTO_IPV6 = 41, IPV6_V6ONLY = 27, IPPROTO_TCP = 6, TCP_NODELAY = 1, AF_UNIX = 1
     integer(c_int), parameter :: WOULD_BLOCK = 10035, RESET = 10054, REFUSED = 10061, IO_PENDING = 997, OLD_SYSTEM = 127
@@ -118,6 +122,14 @@ module fortstd_network_windows
             integer(c_long), intent(inout) :: value
         end function control_i
 
+        integer(c_int) function control_block_i(s, command, input, n_input, output, n_output, got, token, done) bind(C)
+            import :: c_int, c_ptr, DW, HND
+            integer(HND), value :: s
+            integer(DW), value :: command, n_input, n_output
+            type(c_ptr), value :: input, output, token, done
+            integer(DW), intent(out) :: got
+        end function control_block_i
+
         integer(c_int) function send_i(s, buffer, n, flags) bind(C)
             import :: c_int, c_char, HND
             integer(HND), value :: s
@@ -207,10 +219,11 @@ module fortstd_network_windows
     procedure(address_i), pointer, save :: s_connect => null(), s_bind => null()
     procedure(number_i), pointer, save :: s_listen => null(), s_shutdown => null()
     procedure(accept_i), pointer, save :: s_accept => null()
-    procedure(name_i), pointer, save :: s_name => null()
+    procedure(name_i), pointer, save :: s_name => null(), s_partner => null()
     procedure(set_option_i), pointer, save :: s_set_option => null()
     procedure(get_option_i), pointer, save :: s_get_option => null()
     procedure(control_i), pointer, save :: s_control => null()
+    procedure(control_block_i), pointer, save :: s_control_block => null()
     procedure(send_i), pointer, save :: s_send => null()
     procedure(receive_i), pointer, save :: s_receive => null()
     procedure(send_to_i), pointer, save :: s_send_to => null()
@@ -253,6 +266,8 @@ contains
         call c_f_procpointer(address('shutdown'), s_shutdown)
         call c_f_procpointer(address('accept'), s_accept)
         call c_f_procpointer(address('getsockname'), s_name)
+        call c_f_procpointer(address('getpeername'), s_partner)
+        call c_f_procpointer(address('WSAIoctl'), s_control_block)
         call c_f_procpointer(address('setsockopt'), s_set_option)
         call c_f_procpointer(address('getsockopt'), s_get_option)
         call c_f_procpointer(address('ioctlsocket'), s_control)
@@ -653,18 +668,21 @@ contains
         if (s_close(int(handle, HND)) /= 0) e = s_error()
     end function net_close
 
-    integer(c_int) function find(host, port, hints, list) result(e)
+    integer(c_int) function find(host, port, hints, list, reason) result(e)
         character(*), intent(in) :: host
         integer, intent(in) :: port
         type(addrinfo_t), intent(in) :: hints
         type(c_ptr), intent(out) :: list
+        integer(c_int), intent(out), optional :: reason
         character(len=12) :: service
         list = c_null_ptr
+        if (present(reason)) reason = 0
         e = load()
         if (e /= 0) return
         write (service, '(i0)') port
-        if (s_getaddrinfo(host // c_null_char, trim(service) // c_null_char, hints, &
-            list) /= 0) e = NET_UNKNOWN_HOST
+        e = s_getaddrinfo(host // c_null_char, trim(service) // c_null_char, hints, list)
+        if (present(reason)) reason = e
+        if (e /= 0) e = NET_UNKNOWN_HOST
     end function find
 
     integer(c_int) function make_socket(family, s, kind) result(e)

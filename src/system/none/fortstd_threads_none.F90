@@ -21,8 +21,9 @@ module fortstd_threads_none
 
     public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
     public :: host_lock_take, host_lock_give, LOCK_START
+    public :: host_thread_leave, host_bell_wait, host_bell_ring, BELL_START
 
-    integer(int64), parameter :: LOCK_START(16) = 0
+    integer(int64), parameter :: LOCK_START(16) = 0, BELL_START(16) = 0
 
 contains
 
@@ -45,6 +46,21 @@ contains
     subroutine host_lock_give(lock)
         integer(int64), intent(inout) :: lock(16)
     end subroutine host_lock_give
+
+    subroutine host_thread_leave(thread)
+        integer(int64), intent(in) :: thread
+    end subroutine host_thread_leave
+
+    subroutine host_bell_wait(bell, lock, limit)
+        !! Nobody else could ring.
+        integer(int64), intent(inout) :: bell(16), lock(16)
+        integer(int64), intent(in) :: limit
+    end subroutine host_bell_wait
+
+    subroutine host_bell_ring(bell, for_all)
+        integer(int64), intent(inout) :: bell(16)
+        logical, intent(in) :: for_all
+    end subroutine host_bell_ring
 
     logical function host_claim()
         host_claim = .false.
