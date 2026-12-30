@@ -38,7 +38,7 @@ Two neighbours have interfaces of their own: display and input in [FortUI](https
 
 ## Operations
 
-About 40, chosen from the calls that fx, fo and fortweb make today.
+About 40, chosen from the calls that fortsched, fo and fortweb make today.
 
 | Group | Operations |
 |---|---|
@@ -284,6 +284,6 @@ test/system/                       one set of tests for all
 - The error number is read directly after each call, through `__errno_location` on Linux and `__error` on macOS.
 - Windows uses named pipes, because others cannot be waited for in the completion port.
 - With ffc on Linux and without a C library, fortrt supplies the C functions listed here under the same names.
-- The present C in fx and fo contains many solved special cases for all three systems. Each moved operation takes its test along or gets one first.
+- The present C in fortsched and fo contains many solved special cases for all three systems. Each moved operation takes its test along or gets one first.
 - `fortstd_sha256.c` uses special instructions of the processor and stays until ffc offers them. The portable Fortran path is then the reference.
 - A version number of the interface changes only when an operation changes its meaning.

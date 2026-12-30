@@ -1,11 +1,11 @@
 # fortstd delivery plan
 
 fortstd starts from the general modules of
-[fx](https://github.com/lazy-fortran/fx) (`fx_string`, `fx_json_*`, `fx_cli`,
+[fortsched](https://github.com/lazy-fortran/fortsched) (`fx_string`, `fx_json_*`, `fx_cli`,
 `fx_mcp`, `fx_hash`, `fx_dag`, `fx_test`) and of tx's runtime `txrt`
 (string views, the builder, UTF-8, arena with integer ids, symbol interning,
 span-first diagnostics, status codes, described in tx's `doc/TX_RT.md`), taking the
-better of each where both exist. They move here. fx keeps fo's build
+better of each where both exist. They move here. fortsched keeps fo's build
 infrastructure and depends on fortstd. Consumers drop their own copies when
 they next change, without aliases or shims.
 
@@ -37,17 +37,17 @@ type-bound procedure of one instantiation against another module's specific
 of the same name, so `test_fortstd` compiles only under gfortran (reproducer:
 two modules each binding `push => vector_push` with different argument types).
 
-## D3: fx modules moved
+## D3: fortsched modules moved
 
 - [x] JSON, command line, hashing, the string functions and the test framework
-      moved from fx. MCP goes to its own package,
-      [fortmcp](https://github.com/lazy-fortran/fortmcp); the DAG stays in fx
+      moved from fortsched. MCP goes to its own package,
+      [fortmcp](https://github.com/lazy-fortran/fortmcp); the DAG stays in fortsched
       as part of fo's build infrastructure (Chris, 2026-12-16).
-- [x] fx and fo switch to fortstd in the same delivery (fx#110, fo's pin of
+- [x] fortsched and fo switch to fortstd in the same delivery (fortsched#110, fo's pin of
       it), fortoffice through fortmcp.
 - [ ] tx's `txrt` once its parity work allows.
 
-Acceptance: fo's focused tests pass with fx on fortstd, and fx no longer
+Acceptance: fo's focused tests pass with fortsched on fortstd, and fortsched no longer
 contains these modules.
 
 ## D4: C interface helpers
@@ -66,7 +66,7 @@ files, folders, clock and random bytes with its step K3, programs, waiting and l
 - [x] Types, status codes and abilities. Linux, macOS, Windows and browser: files, folders, clock, random bytes, search for programs.
       `fortstd_file.c` is deleted. On FortOS files and folders of its store and random bits of the processor.
 - [x] Users of this part without own code for it: dat, fluff, fo (`fo_fs.c` deleted), fortcov, FortEdit, fortfem, FortFont, fortjam, FortOffice,
-      fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fx (cache and temporary folders) and tx.
+      fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fortsched (cache and temporary folders) and tx.
 - [x] Programs: start, stop, consumption, end with the caller, queue for waiting. Linux, macOS and Windows. On FortOS with queues of its
       kernel, without folder, environment and measured consumption. There a name without `/` is looked for in `/opt/fortos/bin`,
       then among the programs of the kernel. The browser reports `unsupported`.
@@ -86,7 +86,7 @@ Order of the users. Each one deletes its own C in the same change:
 
 | Repository | C lines now | Replaced by |
 |---|---|---|
-| fx | none, done | |
+| fortsched | none, done | |
 | fortui | 2,153 | AppKit, choice of files, dark mode. All else is done |
 | fo | none, done | |
 | dat, Forty | none, direct calls | files, programs with access lists |
@@ -94,10 +94,10 @@ Order of the users. Each one deletes its own C in the same change:
 | fortjam | 884, done | audio, MIDI, signals and memory order stay in C |
 | fortmcp | none, done | |
 
-Acceptance: the same tests pass for each group on every system that its first user supports today, for fx and fo also Windows, before
+Acceptance: the same tests pass for each group on every system that its first user supports today, for fortsched and fo also Windows, before
 this user changes. Among them: a started program with
 descendants is stopped completely where the ability is reported, a file outside the access list cannot be read, an interrupted
-write leaves the old or the new file. fx and fo then pass their own tests on Linux, macOS and Windows, and the time of an
+write leaves the old or the new file. fortsched and fo then pass their own tests on Linux, macOS and Windows, and the time of an
 empty `fo test` does not grow.
 
 ## Runtime library below fortstd
