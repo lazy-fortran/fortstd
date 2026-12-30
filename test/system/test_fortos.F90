@@ -15,7 +15,7 @@ program test_fortos
     implicit none
     character(len=*), parameter :: SERVICE = "test desktop"
     integer(int64), parameter :: BYTES = 8294400, SECOND = 1000000000_int64
-    character(len=16) :: part
+    character(len=16) :: part, words
     integer :: failures = 0
 
     part = ""
@@ -23,6 +23,8 @@ program test_fortos
     select case (part)
     case ("capitals")
         call write_capitals()
+        call get_command_argument(2, words)
+        if (command_argument_count() /= 2 .or. words /= "a name of words") stop 4, quiet=.true.
         stop 3, quiet=.true.
     case ("window")
         call be_window()
@@ -110,6 +112,7 @@ contains
         end do
         job%program = "shell"
         call job%arguments%push("capitals")
+        call job%arguments%push("a name of words")
         call program_run(job, result, status, input=long, output=output, limit=20 * SECOND)
         call check(status%ok(), "a program runs: " // text_of(status))
         call check(len(output) == len(long), "its whole output arrives")
@@ -139,6 +142,7 @@ contains
         integer :: k
         job%program = "shell"
         call job%arguments%push("capitals")
+        call job%arguments%push("a name of words")
         job%new_terminal = terminal_size_t(80, 25)
         call program_start(run, job, status)
         call check(status%ok(), "a program in a terminal: " // text_of(status))

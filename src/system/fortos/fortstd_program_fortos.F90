@@ -129,7 +129,8 @@ contains
     end subroutine read_code
 
     subroutine put_words(arguments, words, e)
-        !! The kernel passes one text on, which the program splits at its blanks.
+        !! The kernel passes one text on, which the program splits at its
+        !! blanks. A blank inside a word goes as the letter 31.
         type(string_list_t), intent(in) :: arguments
         character(kind=c_char), intent(out) :: words(WORDS_LENGTH)
         integer(c_int), intent(out) :: e
@@ -139,11 +140,12 @@ contains
         do i = 1, arguments%n
             associate (word => arguments%items(i)%s)
                 e = INVALID
-                if (len(word) == 0 .or. scan(word, ' ' // achar(9)) > 0) return
+                if (len(word) == 0 .or. scan(word, achar(9) // achar(31)) > 0) return
                 e = TOO_LONG
                 if (n + len(word) > WORDS_LENGTH) return
                 do k = 1, len(word)
                     words(n + k) = word(k:k)
+                    if (word(k:k) == ' ') words(n + k) = achar(31)
                 end do
                 n = n + len(word) + 1
             end associate
