@@ -1,7 +1,7 @@
 # System interface
 
 All programs of this organisation reach the operating system through one Fortran interface in fortstd. The same source then runs on Linux,
-macOS, Windows, in the browser and later on [FortOS](https://github.com/lazy-fortran/fortos/blob/main/DESIGN.md). The module `fortstd_system` contains
+macOS, Windows, in the browser and later on FortOS. The module `fortstd_system` contains
 files, folders, clock, random bytes and the search for programs on Linux, macOS, Windows and in the browser. `fortstd_program` starts programs and waits for them, their
 pipes and changed folders on Linux, macOS and Windows, `fortstd_network` connects programs over TCP and `fortstd_terminal` draws on the terminal on the same three. The other groups are design. The order of work is step D5 of
 [PLAN.md](PLAN.md).
@@ -294,7 +294,7 @@ macOS is a full host for development and daily use, on Apple's processors only. 
   for `open`, as measured, likewise for `fcntl` and `ioctl`, and five for `openat`. Standard Fortran does not cover such calls. Where another function exists, it is used. The rest has a declaration
   of its own for macOS and a test of the result with every compiler. Linux keeps the plain declaration.
 - **Records and constants** of the C library differ from Linux. Each system has its own declarations. The tests
-  check the effect of every operation, for example size, time and permissions of a file just written. Later the [C mode of ffc](https://github.com/lazy-fortran/fortos/blob/main/design/C.md)
+  check the effect of every operation, for example size, time and permissions of a file just written. Later the C mode of ffc
   compares the declarations with the headers of the system.
 
 For daily agents `sandbox-exec` suffices at first. [hackl](https://github.com/computor-org/hackl) uses it to block writing, reading of chosen folders and the network.
