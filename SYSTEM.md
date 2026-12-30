@@ -259,6 +259,7 @@ FortOS enforces `access` and `limits` always. The other systems enforce what the
 | wait for all sources at one place | `poll` | `poll` | completion port | events | queue |
 | connections | yes | yes | yes | no | yes |
 | terminal | yes | yes | from Windows 10 1809 | no | later |
+| certificates of authorities (`system_authorities`) | in files | in files | yes | no | no |
 | watch folders | `inotify` | file events | change notice | no | yes |
 | confine files | Landlock: opening, changing, executing. Metadata stay readable | `sandbox-exec`, which Apple marks as deprecated, otherwise a virtual machine | to be examined | always | always |
 | block the network | network namespace or system call filter | `sandbox-exec` | to be examined | no | always |
