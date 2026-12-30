@@ -21,7 +21,8 @@ module fortstd_network_posix
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
     public :: net_open_datagrams, net_send_to, net_receive_from
     ! for fortstd_sockets_posix
-    public :: addrinfo_t, find, make_socket, socket_error, c_connect, c_freeaddrinfo, c_send, c_receive, c_getnameinfo
+    public :: addrinfo_t, find, make_socket, socket_error, c_connect, c_freeaddrinfo, c_send, c_receive, c_getnameinfo, &
+        c_send_to
     public :: EINTR, EAGAIN, EINPROGRESS, ECONNREFUSED, MSG_NOSIGNAL, AS_NUMBERS
 
     integer(c_int), parameter :: SOCK_STREAM = 1, SOCK_DGRAM = 2, AF_INET = 2, IPPROTO_IP = 0, AI_PASSIVE = 1, SHUT_WR = 1, IPPROTO_IPV6 = 41, &

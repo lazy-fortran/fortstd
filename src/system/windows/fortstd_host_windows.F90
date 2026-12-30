@@ -20,7 +20,7 @@ module fortstd_host_windows
         host_memory_free, host_own_program, host_variable, host_error_code, &
         host_error_text, host_temporary_folder, host_resolve, host_user_id, host_is_terminal, &
         host_is_program, host_parent_id, host_process_identity, host_processor, host_catch_stop, &
-        host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, wide, narrow, &
+        host_ask_stop, host_stop_requested, host_share, host_is_own, host_handle_is_own, host_open_own, wide, narrow, &
         host_set_handle_permissions, host_sync_disk, host_locks_shared, host_name_key
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
@@ -60,7 +60,16 @@ module fortstd_host_windows
         integer(DW) :: attributes, pad
     end type basic_info_t
 
+    logical, volatile, save :: stop_asked = .false.
+
     interface
+        function w_console_handler(handler, add) bind(C, name='SetConsoleCtrlHandler') result(ok)
+            import :: c_funptr, c_int
+            type(c_funptr), value :: handler
+            integer(c_int), value :: add
+            integer(c_int) :: ok
+        end function w_console_handler
+
         function w_last_error() bind(C, name='GetLastError') result(e)
             import :: DW
             integer(DW) :: e
@@ -1200,11 +1209,26 @@ contains
     end function host_processor
 
     integer(c_int) function host_catch_stop() result(e)
-        e = ERR_NOT_SUPPORTED
+        !! Keys and the closed window of a console. The manager of services
+        !! asks through `host_ask_stop`.
+        e = 0
+        if (w_console_handler(c_funloc(note_stop), 1_c_int) == 0) e = w_last_error()
     end function host_catch_stop
 
+    recursive integer(c_int) function note_stop(kind) bind(C) result(is_done)
+        !! Runs in a thread of its own. The second request ends the program.
+        integer(DW), value :: kind
+        associate (unused => kind); end associate
+        is_done = merge(0, 1, stop_asked)
+        stop_asked = .true.
+    end function note_stop
+
+    subroutine host_ask_stop()
+        stop_asked = .true.
+    end subroutine host_ask_stop
+
     logical function host_stop_requested()
-        host_stop_requested = .false.
+        host_stop_requested = stop_asked
     end function host_stop_requested
 
     integer(c_int) function host_share(from, to, at) result(e)
