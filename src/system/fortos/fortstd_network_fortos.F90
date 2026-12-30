@@ -66,7 +66,7 @@ contains
         character(len=NUMBERS + LENGTH), target :: about
         about = ''
         e = NET_NOBODY
-        if (system_call(45, PROCESSES, -handle, transfer(c_loc(about), 0_int64)) <= 0) return
+        if (system_call(45, handle, 0_int64, transfer(c_loc(about), 0_int64)) <= 0) return
         name = trim(about(NUMBERS + 1:))
         e = 0
     end function net_partner
