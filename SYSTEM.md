@@ -46,6 +46,7 @@ About 40, chosen from the calls that fortsched, fo and fortweb make today.
 | file | open, close, read at position, write at position, both also from and to the memory of any variable, map into memory for reading, make permanent, state, change size, set permissions and time, lock, ownership, read whole, replace whole, copy, also with common blocks, make a whole disk permanent at once (Linux) |
 | folder | open, list, create, remove, remove with content, rename, publish without overwriting, read and create symbolic link, resolve a name, compare names as the system does, free space, temporary folder. Planned: hard link |
 | program | find in `PATH`, start, stop with descendants, result with consumption, consumption while it runs, run to the end, become another program, own file, arguments and environment in UTF-8, notice a request to stop. Planned: access and limits |
+| service | enter, remove, start, stop, state, and in the service: ready, end |
 | threads | loop over independent items in several threads, number of threads that a loop is worth, work in the background, lock |
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
@@ -203,6 +204,20 @@ whether it has returned, `background_wait` waits for it. Data that both use belo
 waits for a change of them, until another one has made it and calls `bell_ring(bell)`. `background_leave` lets the work go on unattended. Without threads the work is done before
 `background_start` returns, unless the caller passes a `status`, which then says that nothing was done.
 
+`fortstd_service` makes a program a service: a unit of systemd, an entry of launchd or a service of Windows. The system starts it with the computer or the user and
+again after a failure:
+
+```fortran
+service%name = 'example'
+call service%arguments%push('serve')                   ! the program is the caller, unless service%program says otherwise
+call service_install(service, status)
+call service_start(service, status)                    ! returns when it is ready
+```
+
+In the service, `service_begin(name, status)` comes first, `service_ready(text)` when it does its work, `service_end()` last, and in between
+`system_stop_requested()` tells when to stop. Its start may take as long as it needs. Started by hand, the same program runs in its terminal.
+Services of the whole computer (`service%for_computer`) need the rights of an administrator, and Windows has no others.
+
 `follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
 Files and folders created with rights for their owner only, such as 600, are closed to all others on Windows too, except the system and administrators.
 
@@ -274,6 +289,7 @@ Untrusted programs run on macOS in a virtual machine with the hypervisor of the 
 src/system/fortstd_system.F90      files, folders, clock
 src/system/fortstd_program.F90     programs and waiting
 src/system/fortstd_parallel.F90    loops in threads
+src/system/fortstd_service.F90     programs that the system starts
 src/system/fortstd_network.F90     connections
 src/system/fortstd_ready.F90       many connections in one thread
 src/system/fortstd_lookup.f90      addresses of names in the background

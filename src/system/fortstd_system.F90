@@ -163,7 +163,8 @@ contains
     subroutine system_catch_stop(status)
         !! From now on the first polite request to stop, as `program_stop` sends
         !! it, no longer ends this program but is told by
-        !! `system_stop_requested`. The second one ends it. Windows has none.
+        !! `system_stop_requested`. The second one ends it. On Windows these are the keys and the end of a
+        !! console and the manager of services.
         type(status_t), intent(out) :: status
         call report(status, host_catch_stop(), 'catch requests to stop')
     end subroutine system_catch_stop
