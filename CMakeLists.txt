@@ -26,7 +26,7 @@ if(NOT TARGET fortrt::fortrt)
 endif()
 
 file(GLOB FORTSTD_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.f90"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.[fF]90"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/gen/*.f90"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/system/*.[fF]90"

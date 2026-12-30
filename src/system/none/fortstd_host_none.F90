@@ -15,7 +15,8 @@ module fortstd_host_none
     implicit none
     private
 
-    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, host_lock, &
+    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, &
+        host_free_part, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
         host_link, host_read_link, host_free_space, host_time, host_sleep, host_random, &
@@ -294,6 +295,11 @@ contains
         integer(int64), intent(in) :: handle, size
         e = MISSING
     end function host_resize
+
+    integer(c_int) function host_free_part(handle, offset, length) result(e)
+        integer(int64), intent(in) :: handle, offset, length
+        e = MISSING
+    end function host_free_part
 
     integer(c_int) function host_lock(handle, exclusive, wait) result(e)
         integer(int64), intent(in) :: handle

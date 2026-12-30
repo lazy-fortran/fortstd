@@ -173,6 +173,7 @@ contains
             call test_assert(suite, st%ok() .and. info%occupied >= MIB .and. info%occupied < MIB + MIB / 4, &
                 'bytes on the disk')
         end if
+        if (system_name() /= 'web') call test_freed_part(file, bytes)
         call file_resize(file, 0_int64, st)
         call file_resize(file, MIB, st)
         call file_sync(file, st)
@@ -182,6 +183,26 @@ contains
         call file_close(file, st)
         call file_remove('random', st, top)
     end subroutine test_occupied
+
+    subroutine test_freed_part(file, bytes)
+        !! The second quarter goes, and its neighbours and the size stay.
+        type(file_t), intent(in) :: file
+        character(*), intent(in) :: bytes
+        character(len=len(bytes)) :: now
+        type(file_info_t) :: info
+        integer(int64) :: got
+        integer :: q
+        q = len(bytes) / 4
+        call file_free_part(file, int(q, int64), int(q, int64), st)
+        call test_assert(suite, st%ok(), 'free a part of a file')
+        call file_read_at(file, 0_int64, now, len(now, int64), got, st)
+        call test_assert(suite, st%ok() .and. got == len(bytes) .and. &
+            now == bytes(:q) // repeat(achar(0), q) // bytes(2 * q + 1:), 'only the freed part is empty')
+        call file_sync(file, st)
+        call file_info(file, info, st)
+        call test_assert(suite, info%size == len(bytes) .and. info%occupied < 7_int64 * q / 2, &
+            'the freed part occupies nothing')
+    end subroutine test_freed_part
 
     subroutine test_handles()
         type(file_t) :: file
