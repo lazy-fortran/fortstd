@@ -218,6 +218,20 @@ In the service, `service_begin(name, status)` comes first, `service_ready(text)`
 `system_stop_requested()` tells when to stop. Its start may take as long as it needs. Started by hand, the same program runs in its terminal.
 Services of the whole computer (`service%for_computer`) need the rights of an administrator, and Windows has no others.
 
+`fortstd_keeper` keeps a program running and replaces it by newer versions. The versions lie side by side in a folder, and a small file names the one in use. Only
+this file is replaced, in one step, so a complete program can be started after a failure at any moment, on Windows too:
+
+```fortran
+keeper%folder = /var/lib/example/versions            ! of the versions and nothing else
+call keeper%work%push(serve)                         ! arguments for the work
+call keeper%check%push(update)                       ! and once an hour for a look at newer versions
+call keep(keeper, status)                              ! until somebody stops the service
+```
+
+The version in use looks for a newer one, writes it into the folder and calls `versions_offer`. A new version is accepted if it keeps running and its own `check` ends
+with 0 within five minutes. Otherwise the old one returns, and the new one is refused for good, unless the check of the old one fails too. The caller checks
+signatures before it offers a version. The keeper itself is the program of the installation and is replaced only by a new installation.
+
 `follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
 Files and folders created with rights for their owner only, such as 600, are closed to all others on Windows too, except the system and administrators.
 
@@ -291,6 +305,7 @@ src/system/fortstd_system.F90      files, folders, clock
 src/system/fortstd_program.F90     programs and waiting
 src/system/fortstd_parallel.F90    loops in threads
 src/system/fortstd_service.F90     programs that the system starts
+src/system/fortstd_keeper.f90      a program that is replaced while it runs, with fortstd_versions.f90
 src/system/fortstd_network.F90     connections
 src/system/fortstd_ready.F90       many connections in one thread
 src/system/fortstd_lookup.f90      addresses of names in the background
