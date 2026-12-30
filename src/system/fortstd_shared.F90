@@ -212,9 +212,9 @@ contains
             end if
             h = handle_in
             rights = merge(2_int64, 1_int64, writable)
-            call fortrt_system_call(55_int64, h, rights, 0_int64, 0_int64, 0_int64, 0_int64, addr)
+            call fortrt_system_call(55_int64, h, rights, bytes, 0_int64, 0_int64, 0_int64, addr)
             if (addr == 0) then
-                st = status_fail(STD_ERR_IO, 'shared_open: FortOS memory map failed')
+                st = status_fail(STD_ERR_IO, 'shared_open: no room, or the memory is smaller')
                 return
             end if
             mem%handle = h
