@@ -1,4 +1,5 @@
 module fortstd_threads_none
+    use fortstd_system_types, only:             ! fpm does not see the one below, whose macro is defined here
 #ifdef FORTSTD_SERIAL
 #define FORTSTD_NO_THREADS
 #endif
