@@ -26,7 +26,7 @@ if(NOT TARGET fortrt::fortrt)
 endif()
 
 file(GLOB FORTSTD_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.f90"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.[fF]90"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/gen/*.f90"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/system/*.[fF]90"
@@ -64,7 +64,7 @@ if(FORTSTD_BUILD_TESTS)
         target_link_libraries(fortstd_test_${name} PRIVATE fortstd)
         add_test(NAME fortstd_${name} COMMAND fortstd_test_${name})
     endforeach()
-    foreach(name IN ITEMS system program network watch parallel terminal)
+    foreach(name IN ITEMS system program network ready watch parallel terminal)
         add_executable(fortstd_test_${name} test/system/test_${name}.F90)
         target_link_libraries(fortstd_test_${name} PRIVATE fortstd)
         target_compile_definitions(fortstd_test_${name} PRIVATE ${FORTSTD_PLATFORM})

@@ -26,6 +26,7 @@ module fortstd_network
         network_finish, network_close, network_connect_local, network_listen_local, &
         network_partner
     public :: datagrams_open, datagrams_send, datagrams_receive
+    public :: conclude, deadline_of, is_open, possible      ! for fortstd_ready
 
     integer(int64), parameter :: LONGEST = 2_int64**62     ! 146 years, so that no deadline overflows
 
@@ -331,6 +332,8 @@ contains
             status = status_fail(STD_ERR_NOT_FOUND, action // ': no program listens there')
         case (NET_UNSAID)
             status = status_fail(STD_ERR_UNSUPPORTED, action // ': this system does not say')
+        case (NET_ASK_LATER)
+            status = status_fail(STD_ERR_BUSY, action // ': nobody could be asked for this name')
         case (NET_LATE)
             status = status_fail(STD_ERR_BUSY, action // ': not done within the time limit')
         case default

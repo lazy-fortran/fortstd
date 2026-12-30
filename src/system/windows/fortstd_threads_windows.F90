@@ -10,11 +10,12 @@ module fortstd_threads_windows
 
     public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
     public :: host_lock_take, host_lock_give, LOCK_START
+    public :: host_thread_leave, host_bell_wait, host_bell_ring, BELL_START
 
     integer, parameter :: DW = c_int32_t, HND = c_intptr_t
     integer(c_size_t), parameter :: STACK = 8388608
     integer(DW), parameter :: RESERVE_STACK = int(z'10000', DW), FOREVER = -1
-    integer(c_int64_t), parameter :: LOCK_START(16) = 0
+    integer(c_int64_t), parameter :: LOCK_START(16) = 0, BELL_START(16) = 0
     integer(c_intptr_t), target, save :: claim = 0       ! SRWLOCK
 
     abstract interface
@@ -69,6 +70,23 @@ module fortstd_threads_windows
             type(c_ptr), value :: lock
         end subroutine w_unlock
 
+        function w_bell_wait(bell, lock, ms, shared) bind(C, name='SleepConditionVariableSRW') result(ok)
+            import :: c_ptr, c_int, DW
+            type(c_ptr), value :: bell, lock
+            integer(DW), value :: ms, shared
+            integer(c_int) :: ok
+        end function w_bell_wait
+
+        subroutine w_ring(bell) bind(C, name='WakeConditionVariable')
+            import :: c_ptr
+            type(c_ptr), value :: bell
+        end subroutine w_ring
+
+        subroutine w_ring_all(bell) bind(C, name='WakeAllConditionVariable')
+            import :: c_ptr
+            type(c_ptr), value :: bell
+        end subroutine w_ring_all
+
         function w_library(name) bind(C, name='GetModuleHandleA') result(h)
             import :: c_char, HND
             character(kind=c_char), intent(in) :: name(*)
@@ -116,6 +134,33 @@ contains
         integer(c_int64_t), intent(inout), target :: lock(16)
         call w_unlock(c_loc(lock))
     end subroutine host_lock_give
+
+    subroutine host_thread_leave(thread)
+        integer(int64), intent(in) :: thread
+        integer(c_int) :: ignored
+        ignored = w_close(int(thread, HND))
+    end subroutine host_thread_leave
+
+    subroutine host_bell_wait(bell, lock, limit)
+        !! At most `limit` nanoseconds, or without a limit if it is negative.
+        integer(c_int64_t), intent(inout), target :: bell(16), lock(16)
+        integer(int64), intent(in) :: limit
+        integer(DW) :: ms
+        integer(c_int) :: ignored
+        ms = FOREVER
+        if (limit >= 0) ms = int(min(limit / 1000000 + 1, 2147483646_int64), DW)
+        ignored = w_bell_wait(c_loc(bell), c_loc(lock), ms, 0_DW)
+    end subroutine host_bell_wait
+
+    subroutine host_bell_ring(bell, for_all)
+        integer(c_int64_t), intent(inout), target :: bell(16)
+        logical, intent(in) :: for_all
+        if (for_all) then
+            call w_ring_all(c_loc(bell))
+        else
+            call w_ring(c_loc(bell))
+        end if
+    end subroutine host_bell_ring
 
     logical function host_claim()
         !! Whether nobody holds the claim. It then belongs to the caller.

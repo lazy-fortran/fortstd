@@ -50,7 +50,7 @@ About 40, chosen from the calls that fortsched, fo and fortweb make today.
 | waiting | open queue, add source (read, write, end of a program), remove source, wait with time limit, wake from another thread |
 | watching | changes in a folder and everything below it, as a source of the queue |
 | memory | common memory of two programs |
-| network | connect, listen, accept, send, receive, finish sending, close. Datagrams. In the queue: new connection, receive, send. A file name instead of a port for programs on one computer |
+| network | connect, listen, accept, send, receive, finish sending, close. Many at once without waiting. Addresses of a name. Datagrams. In the queue: new connection, receive, send. A file name instead of a port for programs on one computer |
 | time and chance | date, steady clock, random bytes |
 | terminal | open for single keys, close, size, write, read. In the queue: keys, change of size. A program in a new terminal, its size |
 
@@ -137,6 +137,32 @@ call queue_write(queue, connection, text, tag, status) ! EVENT_WRITTEN
 
 On Windows a connection stays with the first queue it was given to.
 
+The queue reads and writes by itself, which costs memory and time for each source. A server or crawler with thousands of connections uses `fortstd_ready`
+instead: `epoll` on Linux, `kqueue` on macOS and the driver behind all sockets, AFD, on Windows. It tells which connections can be read or written, and these
+operations return at once:
+
+```fortran
+call ready_open(ready, status)
+call ready_add(ready, connection, tag, status, reads=.true., writes=.false.)   ! or a listener
+call ready_wait(ready, events, n, status, limit)       ! events(k)%tag, %can_read, %can_write, %has_ended
+call network_receive_now(connection, buffer, got, has_finished, status)
+call network_send_now(connection, text, sent, status)
+call ready_change(ready, connection, tag, status, reads=.true., writes=.true.)
+call ready_remove(ready, connection)                   ! before it is closed
+call ready_wake(ready)                                 ! from any thread
+```
+
+What was not read or written is told again by the next wait. `network_connect_begin` connects to an address in numbers without waiting, and `network_connect_end` tells
+the outcome when the connection can be written. The systems search for a name only while the caller waits, so `fortstd_lookup` does it in several threads:
+
+```fortran
+call lookup_open(lookup, status, threads=16, ready=ready)
+call lookup_ask(lookup, 'example.org', tag)
+call lookup_next(lookup, answer, found)                ! answer%tag, %status, %addresses
+```
+
+`network_allow(count)` raises the number of connections that Linux and macOS allow a program.
+
 `fortstd_terminal` is for programs that draw on the terminal in which they run. Every key arrives at once, as text or as an escape sequence, on Windows too:
 
 ```fortran
@@ -173,7 +199,8 @@ call parallel_do(step, n, threads, c_loc(state))   ! call step(item, thread, con
 A build with the macro `FORTSTD_SERIAL` needs no threads of the system and runs every loop in its caller.
 
 `background_start(background, work, context)` calls `work(context)` in a thread of its own, for a program that must answer its user meanwhile. `background_done` asks
-whether it has returned, `background_wait` waits for it. Data that both use belong between `lock_take` and `lock_give`. Without threads the work is done before
+whether it has returned, `background_wait` waits for it. Data that both use belong between `lock_take` and `lock_give`. With `bell_wait(bell, lock)` a thread
+waits for a change of them, until another one has made it and calls `bell_ring(bell)`. `background_leave` lets the work go on unattended. Without threads the work is done before
 `background_start` returns, unless the caller passes a `status`, which then says that nothing was done.
 
 `follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
@@ -248,6 +275,8 @@ src/system/fortstd_system.F90      files, folders, clock
 src/system/fortstd_program.F90     programs and waiting
 src/system/fortstd_parallel.F90    loops in threads
 src/system/fortstd_network.F90     connections
+src/system/fortstd_ready.F90       many connections in one thread
+src/system/fortstd_lookup.f90      addresses of names in the background
 src/system/fortstd_terminal.F90    terminal
 src/system/fortstd_*_types.f90
 src/system/<system>/*.F90          posix, windows and none, same procedure names
