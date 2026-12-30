@@ -282,6 +282,8 @@ contains
         character(len=5) :: some
         integer(int64) :: got
         integer :: k
+        call folder_temporary(text)
+        call check(folder_exists(text), "the folder for temporary files: " // text)
         call folder_create("/written/deep", status, parents=.true.)
         call check(status%ok(), "folders: " // text_of(status))
         allocate (character(len=2500000) :: long)
