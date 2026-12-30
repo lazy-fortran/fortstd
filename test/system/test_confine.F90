@@ -13,8 +13,10 @@ program test_confine
     implicit none
 
     interface
+#ifndef FORTSTD_FORTOS
         subroutine c_abort() bind(C, name='abort')
         end subroutine c_abort
+#endif
 #ifdef FORTSTD_POSIX
         function c_geteuid() bind(C, name='geteuid') result(id)
             import :: c_int
@@ -39,6 +41,13 @@ program test_confine
 
 contains
 
+#ifdef FORTSTD_FORTOS
+    subroutine c_abort()
+        !! FortOS has no C library.
+        error stop
+    end subroutine c_abort
+
+#endif
     subroutine test()
         type(job_t) :: job
 

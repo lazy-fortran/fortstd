@@ -51,8 +51,10 @@ program test_program
     implicit none
 
     interface
+#ifndef FORTSTD_FORTOS
         subroutine c_abort() bind(C, name='abort')
         end subroutine c_abort
+#endif
 
 #ifdef FORTSTD_POSIX
         function c_setpgid(pid, group) bind(C, name='setpgid') result(rc)
@@ -101,6 +103,13 @@ program test_program
 
 contains
 
+#ifdef FORTSTD_FORTOS
+    subroutine c_abort()
+        !! FortOS has no C library.
+        error stop
+    end subroutine c_abort
+
+#endif
     subroutine test()
         call test_suite_init(suite, 'fortstd_program')
         if (.not. system_can(CAN_START_PROGRAMS)) then
