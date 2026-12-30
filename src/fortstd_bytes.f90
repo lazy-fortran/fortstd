@@ -7,7 +7,7 @@ module fortstd_bytes
     private
 
     public :: u8, u16le, u32le, u64le, u16be, u32be
-    public :: put_u16le, put_u32le, bytes_to_str, str_to_bytes, read_file, write_file, base64_encode
+    public :: put_u16le, put_u32le, bytes_to_str, str_to_bytes, read_file, write_file, base64_encode, base64_decode
 
 contains
 
@@ -153,5 +153,45 @@ contains
             j = j + 4
         end do
     end function base64_encode
+
+    pure subroutine base64_decode(text, bytes, is_valid)
+        !! The bytes of a text in base64 as a text. Blanks, tabs and ends of
+        !! lines are skipped. Padding must be there, and unused bits must be 0.
+        character(len=*), intent(in) :: text
+        character(len=:), allocatable, intent(out) :: bytes
+        logical, intent(out) :: is_valid
+        character(len=64), parameter :: ALPHABET = &
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        integer :: i, digits, n, padding, value, w
+        allocate (character(len=3 * (len(text) / 4)) :: bytes)
+        is_valid = .false.
+        digits = 0
+        padding = 0
+        n = 0
+        w = 0
+        do i = 1, len(text)
+            select case (iachar(text(i:i)))
+            case (9, 10, 13, 32)
+                cycle
+            end select
+            value = 0
+            if (text(i:i) == "=") then
+                padding = padding + 1
+            else
+                value = index(ALPHABET, text(i:i)) - 1
+                if (value < 0 .or. padding > 0) return
+            end if
+            w = 64 * w + value
+            digits = digits + 1
+            if (digits < 4) cycle
+            if (padding > 2 .or. iand(w, 256**padding - 1) /= 0) return
+            bytes(n + 1:n + 3) = char(ishft(w, -16)) // char(iand(ishft(w, -8), 255)) // char(iand(w, 255))
+            n = n + 3 - padding
+            digits = 0
+            w = 0
+        end do
+        is_valid = digits == 0 .and. padding <= 2
+        if (is_valid) bytes = bytes(1:n)
+    end subroutine base64_decode
 
 end module fortstd_bytes

@@ -4,6 +4,7 @@ program test_system
     !! what standard Fortran sees or with what was set before.
     use iso_c_binding, only: c_null_char, c_loc
     use iso_fortran_env, only: int8, int64, real64
+    use fortstd_authorities, only: system_authorities
     use fortstd_status
     use fortstd_string, only: string_list_t
     use fortstd_system
@@ -110,6 +111,10 @@ contains
         call test_assert(suite, st%code == STD_ERR_UNSUPPORTED .or. (st%ok() .and. len(path) > 10), &
             'processor', path)
         call test_assert(suite, st%ok() .eqv. system_name() /= 'windows', 'where the processor is known')
+        call system_authorities(path, st)
+        call test_assert(suite, st%ok() .eqv. system_name() == 'windows', 'where the system lists authorities', message(st))
+        if (st%ok()) call test_assert(suite, len(path) > 256 .and. index(path, char(48) // char(130)) == 1, &
+            'certificates of authorities')
         call program_open_own(file, st)
         call test_assert(suite, st%ok(), 'open the own program', message(st))
         call file_info(file, info, st)
