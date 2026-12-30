@@ -11,7 +11,7 @@ module fortstd_host_posix
     implicit none
     private
 
-    public :: host_open, host_close, host_read, host_write, host_map, host_unmap, host_sync, host_resize, &
+    public :: host_open, host_close, host_read, host_read_at_hand, host_write, host_map, host_unmap, host_sync, host_resize, &
         host_free_part, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, &
@@ -56,6 +56,12 @@ module fortstd_host_posix
         ENAMETOOLONG = 36, ENOTEMPTY = 39
     integer, parameter :: NAME_LENGTH_AT = 16, TYPE_AT = 18, NAME_AT = 19
     integer(c_int), parameter :: STATX_BASIC = int(z'7FF')
+    integer(c_int), parameter :: RWF_NOWAIT = 8
+
+    type, bind(C) :: piece_t
+        type(c_ptr) :: bytes
+        integer(c_size_t) :: n
+    end type piece_t
 
     type, bind(C) :: statx_time_t
         integer(c_int64_t) :: sec
@@ -207,6 +213,16 @@ module fortstd_host_posix
             integer(c_int64_t), value :: offset
             integer(size_kind) :: got
         end function c_pread
+
+#ifdef FORTSTD_LINUX
+        function c_preadv2(fd, pieces, count, offset, flags) bind(C, name='preadv2') result(got)
+            import :: c_int, c_int64_t, long_kind, piece_t
+            integer(c_int), value :: fd, count, flags
+            type(piece_t), intent(in) :: pieces(*)
+            integer(c_int64_t), value :: offset
+            integer(long_kind) :: got
+        end function c_preadv2
+#endif
 
         function c_mmap(address, n, protection, flags, fd, offset) bind(C, name='mmap') result(at)
             import :: c_int, c_int64_t, c_ptr, c_intptr_t, size_kind
@@ -636,6 +652,25 @@ contains
         end do
         got = 0
     end function host_read
+
+    integer(c_int) function host_read_at_hand(handle, offset, buffer, n, got, is_at_hand) result(e)
+        integer(int64), intent(in) :: handle, offset, n
+        character(kind=c_char), intent(inout), target :: buffer(*)
+        integer(int64), intent(out) :: got
+        logical, intent(out) :: is_at_hand
+#ifdef FORTSTD_LINUX
+        type(piece_t) :: piece(1)
+        piece(1) = piece_t(c_loc(buffer), int(min(n, LARGEST_TRANSFER), c_size_t))
+        got = c_preadv2(int(handle, c_int), piece, 1_c_int, offset, RWF_NOWAIT)
+        is_at_hand = got >= 0
+        e = 0
+        if (is_at_hand) return
+        got = 0
+        if (last_error() == EAGAIN) return
+#endif
+        is_at_hand = .true.              ! this system or file system does not tell
+        e = host_read(handle, offset, buffer, n, got)
+    end function host_read_at_hand
 
     integer(c_int) function host_write(handle, offset, buffer, n, got) result(e)
         integer(int64), intent(in) :: handle, offset, n
