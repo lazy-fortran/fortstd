@@ -49,11 +49,23 @@ contains
             stop 3, quiet=.true.
         end if
         do while (.not. system_stop_requested())
+            if (index(name, 'done') == 1) call count_run(place)
             call file_write_all(place // '/works', name, outcome)
             call time_sleep(SECOND / 50)
         end do
         call file_write_all(place // '/clean', name, outcome)
     end subroutine act_work
+
+    subroutine count_run(place)
+        !! A line for each, then the end.
+        character(*), intent(in) :: place
+        character(len=:), allocatable :: runs
+        type(status_t) :: outcome
+        call file_read_all(place // '/runs', runs, outcome)
+        if (.not. outcome%ok()) runs = ''
+        call file_write_all(place // '/runs', runs // 'x', outcome)
+        stop
+    end subroutine count_run
 
     subroutine act_check(place, name)
         !! The file `server` names the version that the server offers.
@@ -149,11 +161,13 @@ contains
             call time_sleep(SECOND / 100)
         end do
         call check(is_there, what)
+        if (.not. is_there) print '(a)', log
     end subroutine wait_for_log
 
     subroutine updates()
         type(program_t) :: run
         type(program_result_t) :: result
+        character(len=:), allocatable :: runs
         call new_place('updates')
         call start_keeper(run)
         call works(own_name(), 10, 'without versions the installed program works')
@@ -172,6 +186,13 @@ contains
         call wait_for_log('good 4 is in use', 10, 'and accepted')
         call check(.not. file_exists(folder // '/versions/good 1'), 'the old one is removed')
         call check(.not. versions_refused(folder // '/versions', 'good 1'), 'which was never refused')
+        call set_server('done 5')
+        call wait_for_log('done 5 is in use', 10, 'one that has done its work is accepted too')
+        call time_sleep(SECOND)
+        call file_read_all(folder // '/runs', runs, status)
+        call check(len(runs) > 2 .and. len(runs) < 25, 'and works again from time to time')
+        call set_server('good 6')
+        call works('good 6', 10, 'until a newer one comes')
         if (system_name() /= 'windows') then
             call program_stop(run, status, politely=.true.)
             call program_result(run, result, status, wait=.true.)
