@@ -279,8 +279,9 @@ contains
     integer(c_int) function host_service_install(service, command) result(e)
         type(service_t), intent(in) :: service
         character(*), intent(in) :: command
-        integer(WC), allocatable, target :: text(:)
+        integer(WC), allocatable, target :: text(:), user(:)
         type(c_ptr), target :: title
+        type(c_ptr) :: account
         type(failure_t), target :: failure
         integer(DW), target :: action(2), on
         integer(HND) :: manager, h
@@ -291,8 +292,13 @@ contains
             e = w_last_error()
             return
         end if
+        account = c_null_ptr                    ! LocalSystem, who may do everything
+        if (allocated(service%user)) then
+            user = wide(service%user)
+            account = c_loc(user)
+        end if
         h = w_create(manager, wide(service%name), wide(service%title), ALL_OF_SERVICE, OWN_PROCESS, AT_START, &
-            LOG_ERROR, wide(command), c_null_ptr, c_null_ptr, c_null_ptr, c_null_ptr, c_null_ptr)
+            LOG_ERROR, wide(command), c_null_ptr, c_null_ptr, c_null_ptr, account, c_null_ptr)
         if (h == 0) then
             e = w_last_error()
             ignored = w_close(manager)
