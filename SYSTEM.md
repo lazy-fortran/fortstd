@@ -232,6 +232,8 @@ The version in use looks for a newer one, writes it into the folder and calls `v
 with 0 within five minutes. Otherwise the old one returns, and the new one is refused for good, unless the check of the old one fails too. The caller checks
 signatures before it offers a version. The keeper itself is the program of the installation and is replaced only by a new installation.
 
+With `keeper%until_done = .true.` a person opens and closes the program, for example a window. Its end is that of the keeper, and a new version waits, seen by `versions_next`, until the program ends with the code `KEEPER_AGAIN` or is opened the next time.
+
 `follow = .false.` refuses a symbolic link in the last part of a name. The implementation compares the name with what was opened, so an exchange in between is noticed.
 Files and folders created with rights for their owner only, such as 600, are closed to all others on Windows too, except the system and administrators.
 

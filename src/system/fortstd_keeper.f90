@@ -13,6 +13,13 @@ module fortstd_keeper
     !! and its own `check` ends with 0 in time. Otherwise the old one returns,
     !! and the new one is refused for good, unless the check of the old one
     !! fails too: then the server is gone, and the new version is not to blame.
+    !!
+    !! With `until_done` a person opens and closes the program, for example a
+    !! window. Then nothing is ended while it is in use: a new version waits
+    !! until the program ends with `KEEPER_AGAIN` or is opened the next time,
+    !! and any other end is one of the keeper too, unless the version has
+    !! fallen soon after its start. The program finds what waits by
+    !! `versions_next`.
     use iso_fortran_env, only: int64
     use fortstd_program
     use fortstd_status
@@ -25,6 +32,7 @@ module fortstd_keeper
     public :: keep
 
     integer(int64), parameter :: SECOND = 1000000000_int64
+    integer, parameter, public :: KEEPER_AGAIN = 75     ! the program wants to be started again, in its newest version
     integer, parameter :: MOST_TRIALS = 3       ! that may be cut off
     integer, parameter :: MOST_FALLS = 5        ! soon after the start, one after the other
 
@@ -37,11 +45,13 @@ module fortstd_keeper
         integer(int64) :: trial = 300 * SECOND      ! at most. It lasts at least a fifth of it
         integer(int64) :: pause = 10 * SECOND       ! before the program is started again
         integer(int64) :: patience = 40 * SECOND    ! for a clean end
+        logical :: until_done = .false.             ! a person closes the program. It may use the caller's terminal
     end type keeper_t
 
     type :: life_t
         type(program_t) :: work, check
         logical :: works = .false., checks = .false., proved = .false.
+        logical :: is_over = .false.                ! closed by a person
         character(len=:), allocatable :: name       ! version that works, '' for the own program
         character(len=:), allocatable :: candidate  ! the same during its trial, otherwise ''
         character(len=:), allocatable :: suspect    ! was silent in its trial
@@ -54,7 +64,7 @@ contains
 
     subroutine keep(keeper, status)
         !! Returns after `system_stop_requested`, or at once if another keeper
-        !! has this folder.
+        !! has this folder. With `until_done` also after the end of the program.
         type(keeper_t), intent(in) :: keeper
         type(status_t), intent(out) :: status
         type(keeper_t) :: k
@@ -76,7 +86,7 @@ contains
             life%check_at = time_steady()
             life%start_at = time_steady()
             call try_next(k, life)
-            do while (.not. system_stop_requested())
+            do while (.not. (system_stop_requested() .or. life%is_over))
                 call look_at_work(k, life)
                 call look_at_check(k, life)
                 call look_at_trial(k, life)
@@ -99,6 +109,10 @@ contains
         if (.not. has_ended(life%work, code)) return
         life%works = .false.
         life%start_at = time_steady() + k%pause
+        if (k%until_done .and. (code == 0 .or. code == KEEPER_AGAIN)) then
+            call end_by_person(k, life, code)
+            return
+        end if
         if (code == 0) then
             life%start_at = time_steady() + k%interval / 10     ! nothing is left to do at the moment
             return
@@ -108,15 +122,44 @@ contains
             call reject(k, life, 'it ended during its trial')
             return
         end if
+        if (k%until_done) then
+            life%is_over = life%name == '' .or. time_steady() - life%began >= k%trial / 5
+            if (.not. life%is_over) call use_own(k, life, 'it falls soon after its start')
+            return
+        end if
         life%falls = merge(life%falls + 1, 0, time_steady() - life%began < k%trial / 5)
         if (life%falls >= MOST_FALLS) call use_own(k, life, 'it falls again and again')
     end subroutine look_at_work
+
+    subroutine end_by_person(k, life, code)
+        !! A version on trial that was closed before its time has not failed.
+        type(keeper_t), intent(in) :: k
+        type(life_t), intent(inout) :: life
+        integer, intent(in) :: code
+        type(status_t) :: status
+        if (life%candidate /= '') then
+            if (life%proved) then
+                call accept(k, life)
+            else if (time_steady() - life%trial_began > k%trial) then
+                call versions_tell(k%folder, life%name // ' did not report in time')
+                call go_back(k, life)
+            else
+                call versions_offer(k%folder, life%name, status)    ! counts its trials from the beginning
+            end if
+        end if
+        life%is_over = code == 0
+        if (life%is_over) return
+        life%start_at = time_steady()
+        life%candidate = ''
+        call versions_current(k%folder, life%name)
+        call try_next(k, life)
+    end subroutine end_by_person
 
     subroutine start_work(k, life)
         type(keeper_t), intent(in) :: k
         type(life_t), intent(inout) :: life
         type(status_t) :: status
-        call start(k, life%name, k%work, life%work, status)
+        call start(k, life%name, k%work, life%work, status, for_person=k%until_done)
         life%works = status%ok()
         life%began = time_steady()
         life%start_at = life%began + k%pause
@@ -164,7 +207,7 @@ contains
             return
         end if
         if (life%suspect /= '') call judge(k, life, code == 0)
-        call try_next(k, life)
+        if (.not. k%until_done) call try_next(k, life)
     end subroutine look_at_check
 
     ! trials
@@ -201,27 +244,33 @@ contains
     subroutine look_at_trial(k, life)
         type(keeper_t), intent(in) :: k
         type(life_t), intent(inout) :: life
-        type(status_t) :: status
         integer(int64) :: age
         if (life%candidate == '') return
         age = time_steady() - life%trial_began
         if (life%proved .and. age >= k%trial / 5) then
-            call versions_accept(k%folder, life%name, status)
-            if (status%ok()) then
-                call versions_tell(k%folder, life%name // ' is in use')
-                life%candidate = ''
-                life%check_at = time_steady() + k%interval
-            else
-                call versions_tell(k%folder, status%message)
-                call go_back(k, life)
-            end if
-        else if (age > k%trial) then
+            call accept(k, life)
+        else if (age > k%trial .and. .not. k%until_done) then
             call versions_tell(k%folder, life%name // ' did not report in time')
             life%suspect = life%name
             call go_back(k, life)
             life%check_at = time_steady()
         end if
     end subroutine look_at_trial
+
+    subroutine accept(k, life)
+        type(keeper_t), intent(in) :: k
+        type(life_t), intent(inout) :: life
+        type(status_t) :: status
+        call versions_accept(k%folder, life%name, status)
+        if (status%ok()) then
+            call versions_tell(k%folder, life%name // ' is in use')
+            life%candidate = ''
+            life%check_at = time_steady() + k%interval
+        else
+            call versions_tell(k%folder, status%message)
+            call go_back(k, life)
+        end if
+    end subroutine accept
 
     subroutine go_back(k, life)
         !! To the version before the trial.
@@ -265,13 +314,16 @@ contains
 
     ! programs
 
-    subroutine start(k, name, arguments, run, status)
+    subroutine start(k, name, arguments, run, status, for_person)
         type(keeper_t), intent(in) :: k
         character(*), intent(in) :: name
         type(string_list_t), intent(in) :: arguments
         type(program_t), intent(out) :: run
         type(status_t), intent(out) :: status
+        logical, intent(in), optional :: for_person
         type(job_t) :: job
+        if (present(for_person)) job%terminal = for_person
+        if (job%terminal) job%input = stream_t(STREAM_SAME)
         job%program = k%own
         if (name /= '') job%program = k%folder // '/' // name
         job%arguments = arguments
