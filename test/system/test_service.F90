@@ -126,6 +126,29 @@ contains
         call folder_remove_tree(folder, status)
     end subroutine whole_life
 
+    subroutine account_on_windows()
+        type(service_t) :: service
+        type(job_t) :: job
+        type(program_result_t) :: result
+        character(len=:), allocatable :: name, output, complaint
+        if (system_name() /= 'windows') return
+        call random_name(name, status)
+        service%name = 'fortstd-test-' // name
+        service%for_computer = .true.
+        service%user = 'NT AUTHORITY\LocalService'
+        call service_install(service, status)
+        call good('install for an account')
+        job%program = 'reg'
+        call job%arguments%push('query')
+        call job%arguments%push('HKLM\SYSTEM\CurrentControlSet\Services\' // service%name)
+        call job%arguments%push('/v')
+        call job%arguments%push('ObjectName')
+        call program_run(job, result, status, output=output, error=complaint, limit=20 * SECOND)
+        call check(index(output, service%user) > 0, 'the service runs under this account')
+        call service_remove(service, status)
+        call good('and is removed')
+    end subroutine account_on_windows
+
     subroutine wait_for_file(name)
         character(*), intent(in) :: name
         integer(int64) :: deadline
@@ -179,6 +202,7 @@ program test_service
     call test_suite_init(suite, 'service')
     call entries()
     call whole_life()
+    call account_on_windows()
     call test_suite_summary(suite)
     call test_suite_exit(suite)
 end program test_service

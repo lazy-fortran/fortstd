@@ -15,7 +15,8 @@ module fortstd_service_types
         character(len=:), allocatable :: program    ! absolute path. The caller itself, if not allocated
         type(string_list_t) :: arguments
         character(len=:), allocatable :: folder     ! working folder, an absolute path. Not on Windows
-        character(len=:), allocatable :: user       ! under whom it runs, if it is for the whole computer
+        character(len=:), allocatable :: user       ! under whom it runs, if it is for the whole computer. On
+                                                    ! Windows an account without a password
         logical :: for_computer = .false.           ! needs the rights of an administrator. Otherwise it belongs to
                                                     ! the user, which Windows does not know
         logical :: without_login = .true.           ! runs before the user logs in and after. Not on macOS
