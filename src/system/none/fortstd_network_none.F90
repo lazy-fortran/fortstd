@@ -16,7 +16,7 @@ module fortstd_network_none
     implicit none
     private
 
-    public :: net_connect_local, net_listen_local
+    public :: net_connect_local, net_listen_local, net_partner
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
 
     public :: net_open_datagrams, net_send_to, net_receive_from
@@ -53,6 +53,12 @@ contains
         integer(int64), intent(inout) :: handle
         e = MISSING
     end function net_listen_local
+
+    integer(c_int) function net_partner(handle, name) result(e)
+        integer(int64), intent(in) :: handle
+        character(len=:), allocatable, intent(inout) :: name
+        e = MISSING
+    end function net_partner
 
     integer(c_int) function net_accept(listener, deadline, handle) result(e)
         integer(int64), intent(in) :: listener, deadline

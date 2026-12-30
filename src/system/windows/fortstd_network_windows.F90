@@ -13,7 +13,7 @@ module fortstd_network_windows
     implicit none
     private
 
-    public :: net_connect_local, net_listen_local
+    public :: net_connect_local, net_listen_local, net_partner
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close, &
         net_accept_begin, net_accept_end
     public :: net_open_datagrams, net_send_to, net_receive_from
@@ -424,6 +424,13 @@ contains
             ignored = s_close(s)
         end if
     end function net_listen_local
+
+    integer(c_int) function net_partner(handle, name) result(e)
+        integer(int64), intent(in) :: handle
+        character(len=:), allocatable, intent(inout) :: name
+        associate (unused => handle, unused_too => name); end associate
+        e = NET_UNSAID
+    end function net_partner
 
     subroutine name_address(name, address)
         !! struct sockaddr_un. The name is UTF-8 and ends with a NUL.

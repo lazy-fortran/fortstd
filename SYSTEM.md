@@ -108,6 +108,7 @@ Programs of one user on one computer need no port. A file is the name of the lis
 ```fortran
 call network_listen_local(listener, folder // '/editor', status)    ! STD_ERR_BUSY if another program listens there
 call network_connect_local(connection, folder // '/editor', status) ! STD_ERR_NOT_FOUND if none does
+call network_partner(connection, name, status)                      ! which program has connected. Linux and FortOS
 ```
 
 A lock beside the name belongs to the listener. So of two programs that start at once one gets the name, and what a crashed program left is replaced.

@@ -27,7 +27,7 @@ module fortstd_network_types
     end type listener_t
 
     ! beside the error numbers of the system, which are positive
-    integer, parameter, public :: NET_UNKNOWN_HOST = -1, NET_LATE = -2, NET_NOBODY = -3
+    integer, parameter, public :: NET_UNKNOWN_HOST = -1, NET_LATE = -2, NET_NOBODY = -3, NET_UNSAID = -4
     integer, parameter, public :: LONGEST_NAME = 103    ! of local connections, in bytes
 
 end module fortstd_network_types

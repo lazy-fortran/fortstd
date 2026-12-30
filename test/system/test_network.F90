@@ -6,7 +6,7 @@ program test_network
     use fortstd_program
     use fortstd_status
     use fortstd_string, only: string_list_t
-    use fortstd_system, only: time_steady, time_sleep, program_own, system_can, folder_create_temporary, &
+    use fortstd_system, only: time_steady, time_sleep, program_own, system_can, system_name, folder_create_temporary, &
         folder_remove_tree, file_exists, file_info, file_write_all, file_info_t, CAN_USE_NETWORK, CAN_SET_PERMISSIONS
     use fortstd_test, only: test_suite_t, test_suite_init, test_suite_summary, test_suite_exit, &
         test_assert, test_assert_equal_str
@@ -289,7 +289,8 @@ contains
         type(file_info_t) :: info
         type(job_t) :: job
         type(program_t) :: run
-        character(len=:), allocatable :: name, text
+        character(len=:), allocatable :: name, text, own
+        type(status_t) :: status_of_own
         integer(int64) :: start
         name = folder // '/n' // achar(195) // achar(188) // ' m'
         call network_connect_local(here, name, status, SECOND)
@@ -305,6 +306,13 @@ contains
         call network_connect_local(here, name, status, SECOND)
         call good(status, 'connect to a name')
         call network_accept(there, listener, status, SECOND)
+        call network_partner(there, text, status)
+        call program_own(own, status_of_own)
+        if (system_name() == 'linux') then
+            call check(status%ok() .and. text == own(index(own, '/', back=.true.) + 1:), 'the system names the partner')
+        else
+            call check(status%code == STD_ERR_UNSUPPORTED, 'this system does not name the partner')
+        end if
         call network_send(here, 'bytes ' // achar(0), status)
         call network_finish(here, status)
         call network_receive(there, text, status, SECOND)

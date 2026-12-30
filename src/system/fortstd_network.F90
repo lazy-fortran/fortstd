@@ -23,7 +23,8 @@ module fortstd_network
 
     public :: connection_t, datagrams_t, listener_t
     public :: network_connect, network_listen, network_accept, network_send, network_receive, &
-        network_finish, network_close, network_connect_local, network_listen_local
+        network_finish, network_close, network_connect_local, network_listen_local, &
+        network_partner
     public :: datagrams_open, datagrams_send, datagrams_receive
 
     integer(int64), parameter :: LONGEST = 2_int64**62     ! 146 years, so that no deadline overflows
@@ -117,6 +118,19 @@ contains
         end if
 #endif
     end subroutine network_listen_local
+
+    subroutine network_partner(connection, name, status)
+        !! The name of the program that has opened an accepted local connection,
+        !! without folders, from the system and not from the program. STD_ERR_NOT_FOUND
+        !! if it has ended, STD_ERR_UNSUPPORTED where the system does not say.
+        type(connection_t), intent(in) :: connection
+        character(len=:), allocatable, intent(out) :: name
+        type(status_t), intent(out) :: status
+        name = ''
+        if (.not. possible(1, 1, 'name of the partner', status)) return
+        call conclude(net_partner(connection%handle, name), 'name of the partner', status)
+        name = name(index(name, '/', back=.true.) + 1:)
+    end subroutine network_partner
 
     logical function is_name(name, action, status)
         character(*), intent(in) :: name, action
@@ -315,6 +329,8 @@ contains
             status = status_fail(STD_ERR_NOT_FOUND, action // ': no address found for this name')
         case (NET_NOBODY)
             status = status_fail(STD_ERR_NOT_FOUND, action // ': no program listens there')
+        case (NET_UNSAID)
+            status = status_fail(STD_ERR_UNSUPPORTED, action // ': this system does not say')
         case (NET_LATE)
             status = status_fail(STD_ERR_BUSY, action // ': not done within the time limit')
         case default
