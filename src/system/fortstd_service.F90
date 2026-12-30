@@ -15,10 +15,11 @@ module fortstd_service
     use iso_fortran_env, only: int64
     use fortstd_host, only: report
     use fortstd_program, only: job_t, program_result_t, program_run
+    use fortstd_service_entries
     use fortstd_service_types
     use fortstd_status
     use fortstd_string, only: string_list_t
-    use fortstd_system, only: file_exists, file_remove, file_write_all, folder_create, program_own, system_catch_stop, &
+    use fortstd_system, only: file_exists, file_read_all, file_remove, file_write_all, folder_create, program_own, system_catch_stop, &
         system_user_id, time_sleep, time_steady
     ! As in fortstd_host, one of them has contents.
     use fortstd_service_posix
@@ -29,8 +30,9 @@ module fortstd_service
 
     public :: service_t, SERVICE_MISSING, SERVICE_STOPPED, SERVICE_RUNNING, SERVICE_CHANGING
     public :: service_begin, service_ready, service_tell, service_end
-    public :: service_install, service_remove, service_start, service_stop, service_state
+    public :: service_install, service_remove, service_start, service_stop, service_state, service_read
     public :: systemd_unit, launchd_list, command_line
+    public :: read_systemd_unit, read_launchd_list, read_command_line
 
     character(*), parameter :: LF = new_line('a'), TAB = achar(9)
     integer, parameter :: LONGEST_START = 60
@@ -228,6 +230,27 @@ contains
         end if
 #endif
     end subroutine service_state
+
+    subroutine service_read(service, status)
+        !! Program, arguments and folder of the installed service with this
+        !! name. On Windows a service has no folder.
+        type(service_t), intent(inout) :: service
+        type(status_t), intent(out) :: status
+        character(len=:), allocatable :: text, file
+        call check_name(service%name, status)
+        if (.not. status%ok()) return
+#ifdef FORTSTD_WINDOWS
+        call report(status, host_service_command(service%name, text), 'read the service', service%name)
+        if (status%ok()) call read_command_line(text, .true., service)
+        associate (unused => file); end associate
+#else
+        call entry_file(service, file, status)
+        if (status%ok()) call file_read_all(file, text, status)
+        if (.not. status%ok()) return
+        if (IS_MACOS) call read_launchd_list(text, service)
+        if (.not. IS_MACOS) call read_systemd_unit(text, service)
+#endif
+    end subroutine service_read
 
     ! entries
 

@@ -5,7 +5,7 @@ module fortstd_service_windows
     !! the error number of the system.
     use iso_c_binding
     use iso_fortran_env, only: int64
-    use fortstd_host_windows, only: wide, host_ask_stop
+    use fortstd_host_windows, only: narrow, wide, host_ask_stop
     use fortstd_parallel, only: background_t, background_start, background_leave, lock_t, lock_take, lock_give, &
         bell_t, bell_wait, bell_ring
     use fortstd_service_types
@@ -14,11 +14,11 @@ module fortstd_service_windows
     private
 
     public :: host_service_begin, host_service_tell, host_service_end
-    public :: host_service_install, host_service_remove, host_service_switch, host_service_state
+    public :: host_service_install, host_service_remove, host_service_switch, host_service_state, host_service_command
 
     integer, parameter :: DW = c_int32_t, WC = c_int16_t, HND = c_intptr_t
     integer(DW), parameter :: ALL_OF_MANAGER = int(z'F003F', DW), ALL_OF_SERVICE = int(z'F01FF', DW), &
-        CONNECT = 1, QUERY = 4, OWN_PROCESS = 16, AT_START = 2, LOG_ERROR = 1
+        CONNECT = 1, QUERY = 4, QUERY_CONFIG = 1, OWN_PROCESS = 16, AT_START = 2, LOG_ERROR = 1
     integer(DW), parameter :: STOPPED = 1, START_PENDING = 2, STOP_PENDING = 3, RUNNING = 4
     integer(DW), parameter :: DO_STOP = 1, DO_INTERROGATE = 4, DO_SHUTDOWN = 5
     integer(DW), parameter :: CHANGE_TITLE = 1, CHANGE_FAILURE = 2, CHANGE_FAILURE_FLAG = 4, RESTART = 1
@@ -30,6 +30,12 @@ module fortstd_service_windows
         integer(DW) :: kind = OWN_PROCESS, state = STOPPED, accepts = 0, code = 0, own_code = 0, checkpoint = 0, &
             hint = 0
     end type state_t
+
+    type, bind(C) :: config_t
+        !! The beginning of QUERY_SERVICE_CONFIGW
+        integer(DW) :: kind = 0, start = 0, errors = 0
+        type(c_ptr) :: command = c_null_ptr
+    end type config_t
 
     type, bind(C) :: entry_t
         type(c_ptr) :: name = c_null_ptr
@@ -112,6 +118,15 @@ module fortstd_service_windows
             type(state_t), intent(out) :: state
             integer(c_int) :: ok
         end function w_query
+
+        function w_config(h, config, room, needed) bind(C, name='QueryServiceConfigW') result(ok)
+            import :: c_int, c_ptr, DW, HND
+            integer(HND), value :: h
+            type(c_ptr), value :: config
+            integer(DW), value :: room
+            integer(DW), intent(out) :: needed
+            integer(c_int) :: ok
+        end function w_config
 
         function w_dispatch(table) bind(C, name='StartServiceCtrlDispatcherW') result(ok)
             import :: c_int, entry_t
@@ -379,5 +394,30 @@ contains
         end if
         call close_both(manager, h)
     end function host_service_state
+
+    integer(c_int) function host_service_command(name, command) result(e)
+        !! The line that starts it.
+        character(*), intent(in) :: name
+        character(len=:), allocatable, intent(out) :: command
+        integer(int64), target :: room(1024)            ! 8 KB, more than it ever takes
+        type(config_t), pointer :: config
+        integer(WC), pointer :: letters(:)
+        integer(HND) :: manager, h
+        integer(DW) :: needed
+        integer :: n
+        command = ''
+        e = open_service(name, QUERY_CONFIG, manager, h)
+        if (e /= 0) return
+        if (w_config(h, c_loc(room), int(8 * size(room), DW), needed) == 0) e = w_last_error()
+        call close_both(manager, h)
+        if (e /= 0) return
+        call c_f_pointer(c_loc(room), config)
+        call c_f_pointer(config%command, letters, [4 * size(room)])
+        n = 0
+        do while (letters(n + 1) /= 0)
+            n = n + 1
+        end do
+        call narrow(letters(:n), command)
+    end function host_service_command
 #endif
 end module fortstd_service_windows
