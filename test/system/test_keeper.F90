@@ -3,7 +3,7 @@ module keeper_cases
     !! the first letters of its file name. All times are 100 times shorter
     !! than usual.
     use iso_fortran_env, only: int64
-    use fortstd_keeper, only: keep, keeper_t
+    use fortstd_keeper, only: keep, keeper_t, KEEPER_AGAIN
     use fortstd_program
     use fortstd_status
     use fortstd_string, only: string_list_t, str
@@ -21,8 +21,9 @@ contains
 
     ! roles
 
-    subroutine act_keeper(place)
+    subroutine act_keeper(place, until_done)
         character(*), intent(in) :: place
+        logical, intent(in) :: until_done
         type(keeper_t) :: keeper
         type(status_t) :: outcome
         keeper%folder = place // '/versions'
@@ -34,6 +35,7 @@ contains
         keeper%trial = 3 * SECOND
         keeper%pause = SECOND / 10
         keeper%patience = 2 * SECOND
+        keeper%until_done = until_done
         call system_catch_stop(outcome)
         call keep(keeper, outcome)
         if (.not. outcome%ok()) stop 1, quiet=.true.
@@ -50,11 +52,30 @@ contains
         end if
         do while (.not. system_stop_requested())
             if (index(name, 'done') == 1) call count_run(place)
+            call look_for_end(place)
             call file_write_all(place // '/works', name, outcome)
             call time_sleep(SECOND / 50)
         end do
         call file_write_all(place // '/clean', name, outcome)
     end subroutine act_work
+
+    subroutine look_for_end(place)
+        !! The file `end` has the code with which a person closes the program.
+        character(*), intent(in) :: place
+        character(len=:), allocatable :: code
+        type(status_t) :: outcome
+        call file_read_all(place // '/end', code, outcome)
+        if (.not. outcome%ok()) return
+        call file_remove(place // '/end', outcome)
+        select case (code)
+        case ('done')
+            stop 0, quiet=.true.
+        case ('again')
+            stop KEEPER_AGAIN, quiet=.true.
+        case ('fall')
+            stop 3, quiet=.true.
+        end select
+    end subroutine look_for_end
 
     subroutine count_run(place)
         !! A line for each, then the end.
@@ -103,11 +124,16 @@ contains
         call file_write_all(folder // '/server', name, status)
     end subroutine set_server
 
-    subroutine start_keeper(run)
+    subroutine start_keeper(run, for_person)
         type(program_t), intent(out) :: run
+        logical, intent(in), optional :: for_person
         type(job_t) :: job
         job%program = self
-        call job%arguments%push('keep')
+        if (present(for_person)) then
+            call job%arguments%push('window')
+        else
+            call job%arguments%push('keep')
+        end if
         call job%arguments%push(folder)
         call program_start(run, job, status)
         call good('start the keeper')
@@ -214,6 +240,69 @@ contains
         call check(.not. versions_refused(folder // '/versions', 'mute 1'), 'the version gets another trial')
         call program_close(run, status)
     end subroutine server_goes
+
+    subroutine closed_by_person()
+        !! A window: no version ends it, and it is not opened again.
+        type(program_t) :: run
+        type(program_result_t) :: result
+        character(len=:), allocatable :: next
+        integer :: trials
+        call new_place('window')
+        call start_keeper(run, for_person=.true.)
+        call works(own_name(), 10, 'the window is open')
+        call set_server('good 1')
+        call wait_for_next('good 1', 'a new version waits')
+        call time_sleep(SECOND)
+        call works(own_name(), 1, 'and the open one is left alone')
+        call end_with('again')
+        call works('good 1', 5, 'until it wants to be started again')
+        call is_current('good 1', 10, 'the new one is accepted')
+        call set_server('dies 2')
+        call wait_for_next('dies 2', 'one that falls waits')
+        call end_with('again')
+        call wait_for_log('dies 2 is refused', 5, 'and is refused')
+        call works('good 1', 5, 'the one before is opened instead')
+        call set_server('mute 3')
+        call wait_for_next('mute 3', 'a silent one waits')
+        call end_with('done')
+        call program_result(run, result, status, wait=.true.)
+        call check(result%exit_code == 0, 'a closed window is the end')
+        call start_keeper(run, for_person=.true.)
+        call works('mute 3', 5, 'what waited is opened the next time')
+        call end_with('done')
+        call program_result(run, result, status, wait=.true.)
+        call versions_next(folder // '/versions', next, trials)
+        call check(next == 'mute 3' .and. trials == 0, 'a trial that was closed soon does not count')
+        call start_keeper(run, for_person=.true.)
+        call time_sleep(4 * SECOND)
+        call works('mute 3', 1, 'a window without a report is not closed')
+        call end_with('done')
+        call program_result(run, result, status, wait=.true.)
+        call start_keeper(run, for_person=.true.)
+        call works('good 1', 5, 'but the next time the one before is opened')
+        call end_with('fall')
+        call works(own_name(), 5, 'one that falls at its start gives way to the installed one')
+        call end_with('fall')
+        call program_result(run, result, status, wait=.true.)
+        call check(result%exit_code == 0, 'whose fall is the end')
+    end subroutine closed_by_person
+
+    subroutine end_with(code)
+        character(*), intent(in) :: code
+        call file_write_all(folder // '/end', code, status)
+    end subroutine end_with
+
+    subroutine wait_for_next(name, what)
+        character(*), intent(in) :: name, what
+        character(len=:), allocatable :: found
+        integer :: trials, k
+        do k = 1, 1000
+            call versions_next(folder // '/versions', found, trials)
+            if (found == name) exit
+            call time_sleep(SECOND / 100)
+        end do
+        call check(found == name, what)
+    end subroutine wait_for_next
 
     subroutine broken_files()
         !! What a damaged disk or a foreign hand could leave.
@@ -333,7 +422,9 @@ program test_keeper
     if (arguments%n == 2) then
         select case (arguments%items(1)%s)
         case ('keep')
-            call act_keeper(arguments%items(2)%s)
+            call act_keeper(arguments%items(2)%s, .false.)
+        case ('window')
+            call act_keeper(arguments%items(2)%s, .true.)
         case ('work')
             call act_work(arguments%items(2)%s, own_name())
         case ('check')
@@ -348,6 +439,7 @@ program test_keeper
         call folder_create_temporary('fortstd keeper-', base, status)
         call updates()
         call server_goes()
+        call closed_by_person()
         call broken_files()
         call two_keepers()
         call kills(rounds)
