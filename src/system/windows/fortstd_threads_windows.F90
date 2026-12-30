@@ -8,7 +8,7 @@ module fortstd_threads_windows
     implicit none
     private
 
-    public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
+    public :: host_thread_start, host_thread_join, host_in_openmp
     public :: host_lock_take, host_lock_give, LOCK_START
     public :: host_thread_leave, host_bell_wait, host_bell_ring, BELL_START
 
@@ -16,7 +16,6 @@ module fortstd_threads_windows
     integer(c_size_t), parameter :: STACK = 8388608
     integer(DW), parameter :: RESERVE_STACK = int(z'10000', DW), FOREVER = -1
     integer(c_int64_t), parameter :: LOCK_START(16) = 0, BELL_START(16) = 0
-    integer(c_intptr_t), target, save :: claim = 0       ! SRWLOCK
 
     abstract interface
         function question() bind(C) result(answer)
@@ -58,12 +57,6 @@ module fortstd_threads_windows
             import :: c_ptr
             type(c_ptr), value :: lock
         end subroutine w_lock
-
-        function w_try_lock(lock) bind(C, name='TryAcquireSRWLockExclusive') result(ok)
-            import :: c_ptr, c_signed_char
-            type(c_ptr), value :: lock
-            integer(c_signed_char) :: ok        ! BOOLEAN, one byte
-        end function w_try_lock
 
         subroutine w_unlock(lock) bind(C, name='ReleaseSRWLockExclusive')
             import :: c_ptr
@@ -161,15 +154,6 @@ contains
             call w_ring(c_loc(bell))
         end if
     end subroutine host_bell_ring
-
-    logical function host_claim()
-        !! Whether nobody holds the claim. It then belongs to the caller.
-        host_claim = w_try_lock(c_loc(claim)) /= 0
-    end function host_claim
-
-    subroutine host_unclaim()
-        call w_unlock(c_loc(claim))
-    end subroutine host_unclaim
 
     logical function host_in_openmp()
         !! Asks the OpenMP library of the program, which fortstd does not link.

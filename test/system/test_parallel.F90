@@ -2,7 +2,7 @@ module loops
     !! The loops of the test, since the steps have to be module procedures.
     use iso_c_binding, only: c_ptr, c_loc, c_f_pointer
     use iso_fortran_env, only: int64
-    use fortstd_parallel, only: parallel_do, lock_t, lock_take, lock_give
+    use fortstd_parallel, only: parallel_do, parallel_threads, lock_t, lock_take, lock_give
     use fortstd_system, only: time_steady, time_sleep
     use fortstd_string, only: string_list_t
     use fortstd_json_parse, only: json_extract_int, json_extract_string
@@ -121,6 +121,33 @@ contains
         table%calls(item) = table%calls(item) + 1
     end subroutine rest
 
+    subroutine rest_beside(context)
+        !! A loop in a thread of its own.
+        type(c_ptr), intent(in) :: context
+        call parallel_do(rest, 8_int64, 4, context)
+    end subroutine rest_beside
+
+    subroutine one_is_long(item, thread, context)
+        integer(int64), intent(in) :: item
+        integer, intent(in) :: thread
+        type(c_ptr), intent(in) :: context
+        if (item == 1) call time_sleep(300000000_int64)
+        call note(item, thread, context)
+    end subroutine one_is_long
+
+    subroutine ask_for_threads(item, thread, context)
+        !! How many threads each item would be advised to use.
+        integer(int64), intent(in) :: item
+        integer, intent(in) :: thread
+        type(c_ptr), intent(in) :: context
+        type(table_t), pointer :: table
+        call c_f_pointer(context, table)
+        call time_sleep(20000000_int64)
+        table%calls(item) = parallel_threads(1000000_int64, 1_int64)
+        table%thread(item) = thread
+        call time_sleep(20000000_int64)
+    end subroutine ask_for_threads
+
     subroutine nested(item, thread, context)
         integer(int64), intent(in) :: item
         integer, intent(in) :: thread
@@ -183,8 +210,23 @@ program test_parallel
         'a loop in a loop without threads')
     inner = table_t()
     call parallel_do(nested, 4_int64, 4, c_loc(table))
-    call test_assert(suite, all(inner%calls == 1) .and. all(inner%thread == 1), &
-        'a loop in a parallel loop stays in its thread')
+    call test_assert(suite, all(inner%calls == 1) .and. maxval(inner%thread) == threads, &
+        'a loop in a parallel loop has its threads')
+
+    table = table_t()
+    inner = table_t()
+    call background_start(background, rest_beside, c_loc(inner))
+    call parallel_do(rest, 8_int64, 4, c_loc(table))
+    call background_wait(background)
+    call test_assert(suite, all(table%calls(:8) == 1) .and. all(inner%calls(:8) == 1), 'every item of two loops once')
+    if (threads > 1) call test_assert(suite, max(maxval(table%first(:4)), maxval(inner%first(:4))) &
+        < min(minval(table%last(:4)), minval(inner%last(:4))), 'two loops at the same time have all their threads')
+
+    table = table_t()
+    call parallel_do(one_is_long, 100_int64, 2, c_loc(table), uneven=.true.)
+    call test_assert(suite, all(table%calls(:100) == 1) .and. all(table%calls(101:) == 0), 'every item by turns once')
+    call test_assert_equal_int(suite, merge(1, 100, threads > 1), count(table%thread(:100) == table%thread(1)), &
+        'nobody waits behind a long item')
 
     table = table_t()
     call parallel_do(note, MANY, 4, c_loc(table))
@@ -231,6 +273,14 @@ program test_parallel
     call test_assert_equal_int(suite, merge(system_cores(), 1, system_can(CAN_USE_THREADS)), &
         parallel_threads(1000000_int64, 1_int64), 'all cores for much work')
     call test_assert_equal_int(suite, 1, parallel_threads(199_int64, 100_int64), 'one thread for little work')
+    table = table_t()
+    k = min(system_cores(), 1000)
+    call parallel_do(ask_for_threads, int(k, int64), k, c_loc(table))
+    call test_assert(suite, all(table%calls(:k) == 1), 'no more threads where all cores have work')
+    table = table_t()
+    call parallel_do(ask_for_threads, 1_int64, 1, c_loc(table))
+    call test_assert_equal_int(suite, merge(system_cores(), 1, system_can(CAN_USE_THREADS)), table%calls(1), &
+        'all cores again after a loop')
     call test_assert_equal_int(suite, merge(min(3, system_cores()), 1, system_can(CAN_USE_THREADS)), &
         parallel_threads(399_int64, 100_int64), 'as many threads as have enough work')
     call system_set_variable('OMP_NUM_THREADS', '2,1', st)

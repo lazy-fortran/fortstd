@@ -10,7 +10,7 @@ module fortstd_threads_posix
     implicit none
     private
 
-    public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
+    public :: host_thread_start, host_thread_join, host_in_openmp
     public :: host_lock_take, host_lock_give, LOCK_START
     public :: host_thread_leave, host_bell_wait, host_bell_ring, BELL_START
 
@@ -27,7 +27,6 @@ module fortstd_threads_posix
     integer(c_intptr_t), parameter :: EVERY_LIBRARY = 0
     integer(c_int), parameter :: STEADY = 1
 #endif
-    integer(c_int64_t), target, save :: claim(WORDS) = LOCK_START
 
     type, bind(C) :: timespec_t
         integer(c_int64_t) :: seconds = 0, nanoseconds = 0
@@ -149,12 +148,6 @@ module fortstd_threads_posix
             integer(c_int) :: e
         end function c_lock
 
-        function c_trylock(mutex) bind(C, name='pthread_mutex_trylock') result(e)
-            import :: c_int, c_ptr
-            type(c_ptr), value :: mutex
-            integer(c_int) :: e
-        end function c_trylock
-
         function c_unlock(mutex) bind(C, name='pthread_mutex_unlock') result(e)
             import :: c_int, c_ptr
             type(c_ptr), value :: mutex
@@ -260,16 +253,6 @@ contains
             ignored = c_ring(c_loc(bell))
         end if
     end subroutine host_bell_ring
-
-    logical function host_claim()
-        !! Whether nobody holds the claim. It then belongs to the caller.
-        host_claim = c_trylock(c_loc(claim)) == 0
-    end function host_claim
-
-    subroutine host_unclaim()
-        integer(c_int) :: ignored
-        ignored = c_unlock(c_loc(claim))
-    end subroutine host_unclaim
 
     logical function host_in_openmp()
         !! Asks the OpenMP library of the program, which fortstd does not link.

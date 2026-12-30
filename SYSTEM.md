@@ -195,8 +195,7 @@ allocate (work(threads))
 call parallel_do(step, n, threads, c_loc(state))   ! call step(item, thread, context) for item = 1, n
 ```
 
-`step` is a module procedure, and thread t takes the items t, t + threads and so on. A loop inside another one stays in its thread, and
-`parallel_threads` returns 1 in a parallel region of OpenMP. So libraries that call each other never use more threads than there are cores.
+`step` is a module procedure, and thread t takes the items t, t + threads and so on. With `uneven=.true.` a thread takes the next item as soon as it is free, for items that take different times. Many loops may run at the same time, also one in another, and each has the threads that it wants. `parallel_threads` leaves out the cores that other loops use, and returns 1 in a parallel region of OpenMP. So libraries that call each other never use more threads than there are cores.
 A build with the macro `FORTSTD_SERIAL` needs no threads of the system and runs every loop in its caller.
 
 `background_start(background, work, context)` calls `work(context)` in a thread of its own, for a program that must answer its user meanwhile. `background_done` asks

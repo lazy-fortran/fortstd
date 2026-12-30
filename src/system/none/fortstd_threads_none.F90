@@ -11,7 +11,7 @@ module fortstd_threads_none
 #endif
 #endif
 #ifdef FORTSTD_NO_THREADS
-    !! A system without threads or a build with FORTSTD_SERIAL. The claim is never given, so that every loop
+    !! A system without threads or a build with FORTSTD_SERIAL. Every loop
     !! runs in its caller.
     use iso_c_binding, only: c_int, c_ptr, c_funptr
     use iso_fortran_env, only: int64
@@ -19,7 +19,7 @@ module fortstd_threads_none
     implicit none
     private
 
-    public :: host_thread_start, host_thread_join, host_claim, host_unclaim, host_in_openmp
+    public :: host_thread_start, host_thread_join, host_in_openmp
     public :: host_lock_take, host_lock_give, LOCK_START
     public :: host_thread_leave, host_bell_wait, host_bell_ring, BELL_START
 
@@ -61,13 +61,6 @@ contains
         integer(int64), intent(inout) :: bell(16)
         logical, intent(in) :: for_all
     end subroutine host_bell_ring
-
-    logical function host_claim()
-        host_claim = .false.
-    end function host_claim
-
-    subroutine host_unclaim()
-    end subroutine host_unclaim
 
     logical function host_in_openmp()
         host_in_openmp = .false.

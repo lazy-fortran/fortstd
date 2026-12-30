@@ -68,21 +68,31 @@ module fortstd_parallel
         type(task_t), pointer :: task => null()
     end type background_t
 
+    type :: turn_t
+        !! Of a loop whose threads take the next item when they have time.
+        type(lock_t) :: lock
+        integer(int64) :: next = 1
+    end type turn_t
+
     type :: member_t
         procedure(parallel_step), pointer, nopass :: step => null()
         integer(int64) :: n = 0
         integer :: thread = 0, threads = 1
         type(c_ptr) :: context = c_null_ptr
+        type(turn_t), pointer :: turn => null()
     end type member_t
 
     integer, volatile, save :: cores = 0        ! asked once, since the answer comes from files
+    type(lock_t), save :: counting              ! of helpers
+    integer, save :: helpers = 0                ! threads that work in loops beside their callers
 
 contains
 
     integer function parallel_threads(n, least) result(threads)
         !! How many threads `n` items are worth if each shall get `least` of
         !! them or more: at most the cores this program may use or
-        !! OMP_NUM_THREADS, and one where the caller is parallel already.
+        !! OMP_NUM_THREADS, without those at work in other loops. So it is one
+        !! inside a loop that has all cores, or a parallel region of OpenMP.
         integer(int64), intent(in) :: n, least
         character(len=20) :: value
         integer :: wanted, status
@@ -97,25 +107,33 @@ contains
             read (value, *, iostat=status) wanted       ! the first of a list
             if (status == 0 .and. wanted > 0) threads = min(threads, wanted)
         end if
+        call lock_take(counting)
+        threads = max(1, threads - helpers)
+        call lock_give(counting)
         threads = int(min(int(threads, int64), n / max(1_int64, least)))
     end function parallel_threads
 
-    recursive subroutine parallel_do(step, n, threads, context)
+    recursive subroutine parallel_do(step, n, threads, context, uneven)
         !! Calls `step` for 1 to `n`. Thread t takes the items t, t + threads
-        !! and so on, the caller those of thread 1. A loop started while
-        !! another one runs, also from inside it, stays in its caller. Items
-        !! must not depend on each other. `step` is a module procedure.
+        !! and so on, the caller those of thread 1. With `uneven=.true.`, for
+        !! items that take different times, a thread takes the next one as soon
+        !! as it is free. Many loops may run at the same time, also one in
+        !! another, and each has the threads that it wants. How many are good
+        !! for work that needs a core says `parallel_threads`. Items must not
+        !! depend on each other. `step` is a module procedure.
         procedure(parallel_step) :: step
         integer(int64), intent(in) :: n
         integer, intent(in) :: threads
         type(c_ptr), intent(in) :: context
+        logical, intent(in), optional :: uneven
         type(member_t), allocatable, target :: member(:)
+        type(turn_t), target :: turn
         integer(int64), allocatable :: started(:)
         integer(int64) :: item
         integer :: k, used
         used = int(max(1_int64, min(int(threads, int64), n)))
         if (used > 1) then
-            if (.not. host_claim()) used = 1
+            if (.not. system_can(CAN_USE_THREADS)) used = 1
         end if
         if (used == 1) then
             do item = 1, n
@@ -130,7 +148,11 @@ contains
             member(k)%thread = k
             member(k)%threads = used
             member(k)%context = context
+            if (present(uneven)) then
+                if (uneven) member(k)%turn => turn
+            end if
         end do
+        call count_helpers(used - 1)
         do k = 2, used
             if (host_thread_start(c_funloc(run_member), c_loc(member(k)), started(k)) /= 0) started(k) = NO_HANDLE
         end do
@@ -142,8 +164,15 @@ contains
                 call host_thread_join(started(k))
             end if
         end do
-        call host_unclaim()
+        call count_helpers(1 - used)
     end subroutine parallel_do
+
+    subroutine count_helpers(more)
+        integer, intent(in) :: more
+        call lock_take(counting)
+        helpers = helpers + more
+        call lock_give(counting)
+    end subroutine count_helpers
 
     recursive function run_member(argument) bind(C) result(nothing)
         type(c_ptr), value :: argument
@@ -157,6 +186,16 @@ contains
     recursive subroutine run(member)
         type(member_t), intent(in) :: member
         integer(int64) :: item
+        if (associated(member%turn)) then
+            do
+                call lock_take(member%turn%lock)
+                item = member%turn%next
+                member%turn%next = item + 1
+                call lock_give(member%turn%lock)
+                if (item > member%n) return
+                call member%step(item, member%thread, member%context)
+            end do
+        end if
         do item = member%thread, member%n, member%threads
             call member%step(item, member%thread, member%context)
         end do
