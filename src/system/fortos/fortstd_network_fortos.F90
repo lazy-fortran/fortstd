@@ -9,7 +9,7 @@ module fortstd_network_fortos
     implicit none
     private
 
-    public :: net_connect_local, net_listen_local
+    public :: net_connect_local, net_listen_local, net_partner
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
     public :: net_open_datagrams, net_send_to, net_receive_from
 
@@ -58,6 +58,18 @@ contains
         handle = answer
         e = 0
     end function net_listen_local
+
+    integer(c_int) function net_partner(handle, name) result(e)
+        integer(int64), intent(in) :: handle
+        character(len=:), allocatable, intent(inout) :: name
+        integer, parameter :: NUMBERS = 40, LENGTH = 60
+        character(len=NUMBERS + LENGTH), target :: about
+        about = ''
+        e = NET_NOBODY
+        if (system_call(45, PROCESSES, -handle, transfer(c_loc(about), 0_int64)) <= 0) return
+        name = trim(about(NUMBERS + 1:))
+        e = 0
+    end function net_partner
 
     logical function has_come(handle, deadline)
         !! Something to read, also the end. No: the time is over.

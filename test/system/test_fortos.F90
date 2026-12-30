@@ -186,7 +186,7 @@ contains
         type(shared_memory_t) :: picture, note
         integer(int8), pointer, contiguous :: a(:), b(:)
         integer(int64), allocatable :: came(:)
-        character(len=:), allocatable :: text
+        character(len=:), allocatable :: text, name
         integer :: k
         call network_connect_local(window, SERVICE, status)
         call check(status%code == STD_ERR_NOT_FOUND, "nobody offers the service yet")
@@ -207,6 +207,8 @@ contains
             if (event%kind == EVENT_CONNECTED) then
                 window = event%connection
                 call queue_read(queue, window, 2, status)
+                call network_partner(window, name, status)
+                call check(status%ok() .and. name == "shell", "the kernel names the program that has connected: " // name)
             end if
             if (event%kind == EVENT_DATA) then
                 text = text // event%text

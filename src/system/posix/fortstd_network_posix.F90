@@ -11,13 +11,13 @@ module fortstd_network_posix
     use fortstd_network_types
     use fortstd_pipe_posix, only: close_fd, keep_from_waiting, keep_private, pollfd_t, c_poll, &
         milliseconds, POLLIN, POLLOUT
-    use fortstd_host_posix, only: host_set_permissions
+    use fortstd_host_posix, only: host_set_permissions, host_read_link
     use fortstd_system, only: time_steady, time_sleep
     use fortstd_system_types, only: NO_HANDLE
     implicit none
     private
 
-    public :: net_connect_local, net_listen_local
+    public :: net_connect_local, net_listen_local, net_partner
     public :: net_connect, net_listen, net_accept, net_send, net_receive, net_finish, net_close
     public :: net_open_datagrams, net_send_to, net_receive_from
 
@@ -27,7 +27,7 @@ module fortstd_network_posix
     integer(c_int), parameter :: AF_INET6 = 10, SOL_SOCKET = 1, SO_REUSEADDR = 2, SO_ERROR = 4, &
         IPV6_V6ONLY = 26, EAGAIN = 11, EINPROGRESS = 115, ECONNABORTED = 103, MSG_NOSIGNAL = 16384, ECONNREFUSED = 111, &
         SOCK_CLOEXEC = int(o'2000000'), AS_NUMBERS = 3, &
-        SO_REUSEPORT = 15, IP_ADD_MEMBERSHIP = 35
+        SO_PEERCRED = 17, SO_REUSEPORT = 15, IP_ADD_MEMBERSHIP = 35
 #endif
 #ifdef FORTSTD_MACOS
     ! A broken connection raises no signal because of SO_NOSIGPIPE.
@@ -126,6 +126,13 @@ module fortstd_network_posix
             type(c_ptr), value :: record
             integer(c_int) :: rc
         end function c_set_record
+
+        function c_get_numbers(fd, level, name, values, length) bind(C, name='getsockopt') result(rc)
+            import :: c_int
+            integer(c_int), value :: fd, level, name
+            integer(c_int), intent(inout) :: values(*), length
+            integer(c_int) :: rc
+        end function c_get_numbers
 
         function c_get_option(fd, level, name, value, length) bind(C, name='getsockopt') result(rc)
             import :: c_int
@@ -323,6 +330,31 @@ contains
             call close_fd(fd)
         end if
     end function net_connect_local
+
+    integer(c_int) function net_partner(handle, name) result(e)
+        !! The file of the program that the process runs, which it cannot change
+        !! as easily as its name.
+        integer(int64), intent(in) :: handle
+        character(len=:), allocatable, intent(inout) :: name
+#ifdef FORTSTD_LINUX
+        character(len=*), parameter :: DELETED = ' (deleted)'
+        integer(c_int) :: who(3), length        ! process, user, group
+        character(len=30) :: path
+        who = 0
+        length = 12
+        e = 0
+        if (c_get_numbers(int(handle, c_int), SOL_SOCKET, SO_PEERCRED, who, length) /= 0) e = last_error()
+        if (e /= 0) return
+        write (path, '("/proc/", i0, "/exe")') who(1)
+        e = host_read_link(trim(path), name)
+        if (e == ENOENT) e = NET_NOBODY
+        if (index(name, DELETED, back=.true.) == len(name) - len(DELETED) + 1 .and. len(name) > len(DELETED)) &
+            name = name(:len(name) - len(DELETED))
+#else
+        associate (unused => handle, unused_too => name); end associate
+        e = NET_UNSAID
+#endif
+    end function net_partner
 
     integer(c_int) function net_listen_local(name, handle) result(e)
         character(*), intent(in) :: name
