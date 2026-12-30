@@ -5,7 +5,7 @@ module loops
     use fortstd_parallel, only: parallel_do, lock_t, lock_take, lock_give
     use fortstd_system, only: time_steady, time_sleep
     use fortstd_string, only: string_list_t
-    use fortstd_json_parse, only: json_extract_int
+    use fortstd_json_parse, only: json_extract_int, json_extract_string
     implicit none
 
     type :: table_t
@@ -88,6 +88,25 @@ contains
             list%items(20)%s // '.b[2]', value, found)
         if (found .and. value == mod(item, 10_int64)) table%calls(item) = 1
     end subroutine keep_texts
+
+    recursive subroutine decode_signs(item, thread, context)
+        !! Signs of one to four bytes, each thread with others. Counts what is right.
+        integer(int64), intent(in) :: item
+        integer, intent(in) :: thread
+        type(c_ptr), intent(in) :: context
+        character(len=*), parameter :: ESCAPED(0:3) = [character(len=12) :: '\u0041', '\u00e9', '\u20ac', '\ud83d\ude42']
+        character(len=*), parameter :: SIGNS(0:3) = [character(len=4) :: 'A', achar(195) // achar(169), &
+            achar(226) // achar(130) // achar(172), achar(240) // achar(159) // achar(153) // achar(130)]
+        type(table_t), pointer :: table
+        character(len=:), allocatable :: value
+        integer :: kind
+        logical :: found
+        call c_f_pointer(context, table)
+        kind = int(mod(item, 4_int64))
+        call json_extract_string('{"a": "' // repeat(trim(ESCAPED(kind)), 1000) // '"}', 'a', value, found)
+        if (.not. found) return
+        if (value == repeat(trim(SIGNS(kind)), 1000)) table%calls(item) = 1
+    end subroutine decode_signs
 
     subroutine rest(item, thread, context)
         !! Long enough for all threads to overlap, on one core too.
@@ -174,6 +193,10 @@ program test_parallel
     table = table_t()
     call parallel_do(keep_texts, MANY, 8, c_loc(table))
     call test_assert_equal_int(suite, int(MANY), sum(table%calls), 'each thread has its own texts')
+
+    table = table_t()
+    call parallel_do(decode_signs, MANY, 7, c_loc(table))
+    call test_assert_equal_int(suite, int(MANY), sum(table%calls), 'each thread decodes its own signs')
 
     call parallel_do(count_up, 200_int64, 4, c_loc(shared))
     call test_assert_equal_int(suite, 200, shared%count, 'nobody comes between under a lock')
