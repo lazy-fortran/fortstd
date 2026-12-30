@@ -14,7 +14,7 @@ module fortstd_threads_posix
     public :: host_lock_take, host_lock_give, LOCK_START
     public :: host_thread_leave, host_bell_wait, host_bell_ring, BELL_START
 
-    ! Both systems give fewer than 128 bytes to these records.
+    ! Both systems give fewer than 120 bytes to these records. The last word of a bell says that it follows the steady clock.
     integer, parameter :: WORDS = 16
     integer(c_size_t), parameter :: STACK = 8388608      ! macOS gives a new thread 512 KiB only
 #ifdef FORTSTD_MACOS
@@ -108,13 +108,32 @@ module fortstd_threads_posix
             integer(c_int) :: e
         end function c_wait_for
 #else
-        function c_wait_until(bell, mutex, clock, time) bind(C, name='pthread_cond_clockwait') result(e)
+        function c_wait_until(bell, mutex, time) bind(C, name='pthread_cond_timedwait') result(e)
             import :: c_int, c_ptr, timespec_t
             type(c_ptr), value :: bell, mutex
-            integer(c_int), value :: clock
             type(timespec_t), intent(in) :: time
             integer(c_int) :: e
         end function c_wait_until
+
+        function c_bell_attributes(record) bind(C, name='pthread_condattr_init') result(e)
+            import :: c_int, c_int64_t
+            integer(c_int64_t), intent(inout) :: record(*)
+            integer(c_int) :: e
+        end function c_bell_attributes
+
+        function c_bell_clock(record, clock) bind(C, name='pthread_condattr_setclock') result(e)
+            import :: c_int, c_int64_t
+            integer(c_int64_t), intent(inout) :: record(*)
+            integer(c_int), value :: clock
+            integer(c_int) :: e
+        end function c_bell_clock
+
+        function c_new_bell(bell, record) bind(C, name='pthread_cond_init') result(e)
+            import :: c_int, c_int64_t, c_ptr
+            type(c_ptr), value :: bell
+            integer(c_int64_t), intent(in) :: record(*)
+            integer(c_int) :: e
+        end function c_new_bell
 
         function c_clock(which, time) bind(C, name='clock_gettime') result(e)
             import :: c_int, timespec_t
@@ -199,6 +218,9 @@ contains
         integer(int64), parameter :: SECOND = 1000000000
         type(timespec_t) :: time
         integer(c_int) :: ignored
+#ifndef FORTSTD_MACOS
+        if (bell(WORDS) == 0) call take_steady_clock(bell)
+#endif
         if (limit < 0) then
             ignored = c_wait(c_loc(bell), c_loc(lock))
             return
@@ -211,9 +233,22 @@ contains
         time%nanoseconds = time%nanoseconds + modulo(limit, SECOND)
         time%seconds = time%seconds + limit / SECOND + time%nanoseconds / SECOND
         time%nanoseconds = modulo(time%nanoseconds, SECOND)
-        ignored = c_wait_until(c_loc(bell), c_loc(lock), STEADY, time)
+        ignored = c_wait_until(c_loc(bell), c_loc(lock), time)
 #endif
     end subroutine host_bell_wait
+
+#ifndef FORTSTD_MACOS
+    subroutine take_steady_clock(bell)
+        !! A bell from BELL_START follows the clock on the wall, which people set. The caller holds the lock, so nobody waits yet.
+        integer(c_int64_t), intent(inout), target :: bell(WORDS)
+        integer(c_int64_t) :: record(WORDS)
+        integer(c_int) :: ignored
+        ignored = c_bell_attributes(record)
+        ignored = c_bell_clock(record, STEADY)
+        ignored = c_new_bell(c_loc(bell), record)
+        bell(WORDS) = 1
+    end subroutine take_steady_clock
+#endif
 
     subroutine host_bell_ring(bell, for_all)
         integer(c_int64_t), intent(inout), target :: bell(WORDS)
