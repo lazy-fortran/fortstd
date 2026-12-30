@@ -1,13 +1,15 @@
 module fortstd_keeper
     !! Keeps a program running and replaces it by newer versions of itself.
     !! The keeper is usually the program that the system starts as a service.
+    !! A program that ends with 0 has done its work and is started again after
+    !! a tenth of the time between two checks.
     !!
     !! From time to time it starts the version in use a second time, with the
     !! arguments `check`. That one looks for a newer version, writes it into
     !! the folder and calls `versions_offer`. It ends with 0 if everything is
     !! well, for example if its server has answered.
     !!
-    !! The new version is then on trial. It is accepted if it goes on running
+    !! The new version is then on trial. It is accepted if it does not fail
     !! and its own `check` ends with 0 in time. Otherwise the old one returns,
     !! and the new one is refused for good, unless the check of the old one
     !! fails too: then the server is gone, and the new version is not to blame.
@@ -43,7 +45,8 @@ module fortstd_keeper
         character(len=:), allocatable :: name       ! version that works, '' for the own program
         character(len=:), allocatable :: candidate  ! the same during its trial, otherwise ''
         character(len=:), allocatable :: suspect    ! was silent in its trial
-        integer(int64) :: start_at = 0, check_at = 0, began = 0
+        integer(int64) :: start_at = 0, check_at = 0
+        integer(int64) :: began = 0, trial_began = 0    ! the last start, and that of the trial
         integer :: falls = 0
     end type life_t
 
@@ -96,6 +99,10 @@ contains
         if (.not. has_ended(life%work, code)) return
         life%works = .false.
         life%start_at = time_steady() + k%pause
+        if (code == 0) then
+            life%start_at = time_steady() + k%interval / 10     ! nothing is left to do at the moment
+            return
+        end if
         call versions_tell(k%folder, title(life%name) // ' ended with code ' // str(code))
         if (life%candidate /= '') then
             call reject(k, life, 'it ended during its trial')
@@ -141,7 +148,7 @@ contains
         integer :: code
         if (k%check%n == 0) return
         if (.not. life%checks) then
-            if (time_steady() < life%check_at .or. .not. life%works) return
+            if (time_steady() < life%check_at) return
             call start(k, life%name, k%check, life%check, status)
             life%checks = status%ok()
             life%check_at = time_steady() + merge(k%interval, k%trial / 10, life%candidate == '')
@@ -187,7 +194,7 @@ contains
         life%name = name
         life%proved = .false.
         life%start_at = time_steady()
-        life%began = life%start_at
+        life%trial_began = life%start_at
         life%check_at = life%start_at
     end subroutine try_next
 
@@ -197,8 +204,8 @@ contains
         type(status_t) :: status
         integer(int64) :: age
         if (life%candidate == '') return
-        age = time_steady() - life%began
-        if (life%proved .and. life%works .and. age >= k%trial / 5) then
+        age = time_steady() - life%trial_began
+        if (life%proved .and. age >= k%trial / 5) then
             call versions_accept(k%folder, life%name, status)
             if (status%ok()) then
                 call versions_tell(k%folder, life%name // ' is in use')
