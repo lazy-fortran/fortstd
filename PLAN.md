@@ -64,13 +64,15 @@ foreign handle returns an error instead of crashing.
 files, folders, clock and random bytes with its step K3, programs, waiting and limits with K4, network with K5.
 
 - [x] Types, status codes and abilities. Linux, macOS, Windows and browser: files, folders, clock, random bytes, search for programs.
-      `fortstd_file.c` is deleted.
+      `fortstd_file.c` is deleted. On FortOS files and folders of its store. Random bytes are missing there.
 - [x] Users of this part without own code for it: dat, fluff, fo (`fo_fs.c` deleted), fortcov, FortEdit, fortfem, FortFont, fortjam, FortOffice,
       fortplot, FortScan, FortShell, FortUI, fortweb, Forty, fortsched (cache and temporary folders) and tx.
-- [x] Programs: start, stop, consumption, end with the caller, queue for waiting. Linux, macOS and Windows, the browser reports `unsupported`.
+- [x] Programs: start, stop, consumption, end with the caller, queue for waiting. Linux, macOS and Windows. On FortOS with queues of its
+      kernel, without folder, environment and measured consumption. There a name without `/` is looked for in `/opt/fortos/bin`,
+      then among the programs of the kernel. The browser reports `unsupported`.
 - [x] Watching folders as a source of the queue. Linux, macOS and Windows.
 - [x] Files mapped into memory, read and written from any variable, and loops in threads, for fortio.
-- [ ] Common memory of two programs.
+- [x] Common memory of two programs. Linux and FortOS.
 - [x] Programs with a root of their own on Linux, without network and other processes.
 - [ ] Confinement to chosen files, limits through control groups. Examination of macOS and Windows.
 - [x] Connections over TCP, alone and in the queue. Linux, macOS and Windows.
