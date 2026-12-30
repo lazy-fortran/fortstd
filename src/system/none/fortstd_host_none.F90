@@ -83,8 +83,24 @@ contains
     integer(c_int) function host_random(buffer, n) result(e)
         character(kind=c_char), intent(inout) :: buffer(*)
         integer(int64), intent(in) :: n
+#ifdef FORTSTD_FORTOS
+        integer(int64) :: k, bits
+        e = 0
+        bits = 0
+        do k = 1, n
+            if (modulo(k, 8_int64) == 1) then
+                bits = system_call(49, 6_int64)
+                if (bits == 0) e = MISSING          ! no processor or no right for it
+                if (e /= 0) exit
+            end if
+            buffer(k) = achar(iand(bits, 255_int64))
+            bits = ishft(bits, -8)
+        end do
+        if (e /= 0) buffer(1:n) = ' '
+#else
         buffer(1:n) = ' '
         e = MISSING
+#endif
     end function host_random
 
     integer function host_process_id()
