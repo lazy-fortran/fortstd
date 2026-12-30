@@ -113,11 +113,12 @@ contains
         threads = int(min(int(threads, int64), n / max(1_int64, least)))
     end function parallel_threads
 
-    recursive subroutine parallel_do(step, n, threads, context, uneven)
+    recursive subroutine parallel_do(step, n, threads, context, uneven, waiting)
         !! Calls `step` for 1 to `n`. Thread t takes the items t, t + threads
         !! and so on, the caller those of thread 1. With `uneven=.true.`, for
         !! items that take different times, a thread takes the next one as soon
-        !! as it is free. Many loops may run at the same time, also one in
+        !! as it is free. `waiting=.true.` says that the threads mostly wait,
+        !! for example for a network, and leave the cores to others. Many loops may run at the same time, also one in
         !! another, and each has the threads that it wants. How many are good
         !! for work that needs a core says `parallel_threads`. Items must not
         !! depend on each other. `step` is a module procedure.
@@ -125,12 +126,12 @@ contains
         integer(int64), intent(in) :: n
         integer, intent(in) :: threads
         type(c_ptr), intent(in) :: context
-        logical, intent(in), optional :: uneven
+        logical, intent(in), optional :: uneven, waiting
         type(member_t), allocatable, target :: member(:)
         type(turn_t), target :: turn
         integer(int64), allocatable :: started(:)
         integer(int64) :: item
-        integer :: k, used
+        integer :: k, used, busy
         used = int(max(1_int64, min(int(threads, int64), n)))
         if (used > 1) then
             if (.not. system_can(CAN_USE_THREADS)) used = 1
@@ -152,7 +153,9 @@ contains
                 if (uneven) member(k)%turn => turn
             end if
         end do
-        call count_helpers(used - 1)
+        busy = used - 1
+        if (present(waiting)) busy = merge(0, busy, waiting)
+        call count_helpers(busy)
         do k = 2, used
             if (host_thread_start(c_funloc(run_member), c_loc(member(k)), started(k)) /= 0) started(k) = NO_HANDLE
         end do
@@ -164,7 +167,7 @@ contains
                 call host_thread_join(started(k))
             end if
         end do
-        call count_helpers(1 - used)
+        call count_helpers(-busy)
     end subroutine parallel_do
 
     subroutine count_helpers(more)
