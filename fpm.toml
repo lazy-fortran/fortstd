@@ -30,10 +30,7 @@ platform.windows.preprocess.cpp.macros = ["FORTSTD_WINDOWS"]
 default = ["platform"]
 
 [dependencies]
-fortrt = { git = "https://github.com/lazy-fortran/fortrt.git", rev = "9e016eab49f9a229d87d9e2c47e5096146f9a847" }
+fortrt = { git = "https://github.com/lazy-fortran/fortrt.git", rev = "017ad44c4b0311ecbdb28676af220da0d02407a0" }
 
 [dev-dependencies]
 fortplate = { git = "https://github.com/lazy-fortran/fortplate.git", rev = "b5ea45cd3bf84ae7315e352542981cf7ad6629f1" }
-
-[extra.fo]
-raise-pins = true
