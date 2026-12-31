@@ -52,7 +52,7 @@ end module ringing
 
 module ready_cases
     !! Both ends of every connection are in this program.
-    use iso_c_binding, only: c_loc
+    use iso_c_binding, only: c_loc, c_int
     use iso_fortran_env, only: int64
     use fortstd_lookup
     use fortstd_network
@@ -66,6 +66,28 @@ module ready_cases
     implicit none
 
     integer(int64), parameter :: SECOND = 1000000000_int64
+#ifdef FORTSTD_LINUX
+    interface
+        integer(c_int) function get_limit(kind, limits) bind(C, name='getrlimit')
+            import :: c_int, int64
+            integer(c_int), value :: kind
+            integer(int64), intent(out) :: limits(2)
+        end function get_limit
+        integer(c_int) function set_limit(kind, limits) bind(C, name='setrlimit')
+            import :: c_int, int64
+            integer(c_int), value :: kind
+            integer(int64), intent(in) :: limits(2)
+        end function set_limit
+        integer(c_int) function duplicate(handle) bind(C, name='dup')
+            import :: c_int
+            integer(c_int), value :: handle
+        end function duplicate
+        integer(c_int) function close_handle(handle) bind(C, name='close')
+            import :: c_int
+            integer(c_int), value :: handle
+        end function close_handle
+    end interface
+#endif
     type(test_suite_t) :: suite
     type(status_t) :: status
 
@@ -377,7 +399,33 @@ contains
         if (list%n == 1) call check(list%items(1)%s == '2001:db8::7', 'in their short form')
         call network_addresses('a..b', list, status)
         call check(.not. status%ok() .and. list%n == 0, 'no address for an impossible name')
+        call network_addresses('no-such-name.invalid', list, status)
+        call check(any(status%code == [STD_ERR_NOT_FOUND, STD_ERR_BUSY]), 'no address for a name that nobody has')
+#ifdef FORTSTD_LINUX
+        call finds_without_files()
+#endif
     end subroutine finds
+
+#ifdef FORTSTD_LINUX
+    subroutine finds_without_files()
+        !! The name may well exist, so the answer must not be that it does not.
+        integer(int64) :: before(2)
+        type(string_list_t) :: list
+        integer(c_int) :: handles(64), n, ignored
+        ignored = get_limit(7_c_int, before)
+        ignored = set_limit(7_c_int, [64_int64, before(2)])
+        do n = 1, size(handles)
+            handles(n) = duplicate(1_c_int)
+            if (handles(n) < 0) exit
+        end do
+        call network_addresses('example.org', list, status)
+        do n = n - 1, 1, -1
+            ignored = close_handle(handles(n))
+        end do
+        ignored = set_limit(7_c_int, before)
+        call check(status%code == STD_ERR_BUSY, 'nobody can be asked without a free file')
+    end subroutine finds_without_files
+#endif
 
     logical function is_loopback(list)
         type(string_list_t), intent(in) :: list

@@ -15,7 +15,7 @@ module fortstd_sockets_windows
         net_allow
 
     integer, parameter :: HND = c_intptr_t
-    integer(c_int), parameter :: AI_NUMERICHOST = 4, TRY_AGAIN = 11002
+    integer(c_int), parameter :: AI_NUMERICHOST = 4, NO_NAME(2) = [11001, 11004]    ! HOST_NOT_FOUND, NO_DATA
 
 contains
 
@@ -91,7 +91,7 @@ contains
         integer(c_int) :: reason
         e = find(host, 0, addrinfo_t(), first, reason)
         if (e /= 0) then
-            if (reason == TRY_AGAIN) e = NET_ASK_LATER
+            if (e == NET_UNKNOWN_HOST .and. all(reason /= NO_NAME)) e = NET_ASK_LATER
             return
         end if
         next = first

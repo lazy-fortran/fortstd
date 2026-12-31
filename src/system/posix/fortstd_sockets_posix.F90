@@ -21,10 +21,11 @@ module fortstd_sockets_posix
 
     integer(c_int), parameter :: AI_NUMERICHOST = 4, ONLY_HOST = 0
 #ifdef FORTSTD_LINUX
-    integer(c_int), parameter :: LIMIT_FILES = 7, EAI_AGAIN = -3
+    integer(c_int), parameter :: LIMIT_FILES = 7, NO_NAME(2) = [-2, -5]          ! EAI_NONAME, EAI_NODATA
 #endif
 #ifdef FORTSTD_MACOS
-    integer(c_int), parameter :: LIMIT_FILES = 8, EAI_AGAIN = 2
+    ! macOS says EAI_NONAME without a network and without a free file too
+    integer(c_int), parameter :: LIMIT_FILES = 8, NO_NAME(2) = [8, 7]
 #endif
 
     interface
@@ -132,7 +133,7 @@ contains
         integer(c_int) :: reason
         e = find(host, 0, addrinfo_t(), first, reason)
         if (e /= 0) then
-            if (reason == EAI_AGAIN) e = NET_ASK_LATER
+            if (all(reason /= NO_NAME)) e = NET_ASK_LATER
             return
         end if
         next = first
