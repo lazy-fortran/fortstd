@@ -486,7 +486,8 @@ contains
 
     function merge_name(name, folder) result(whole)
         character(*), intent(in) :: name, folder
-        character(len=:), allocatable :: whole
+        character(len=len(name)*merge(0, 1, name == '.' .and. len(folder) > 0) + len(folder) + &
+            merge(1, 0, len(folder) > 0 .and. name /= '.')) :: whole
         whole = name
         if (len(folder) > 0 .and. name == '.') whole = folder
         if (len(folder) > 0 .and. name /= '.') whole = folder // '/' // name

@@ -46,6 +46,16 @@ module fortstd_string
         strip, repeat_str, split, len, assignment(=), operator(//), operator(==), operator(/=), &
         operator(<), operator(<=), operator(>), operator(>=)
 
+    ! The result of a function has a declared length here, never len=:. gfortran keeps such a length in a static variable of the
+    ! caller, which all its threads share, also with -frecursive
+    interface number_length
+        module procedure length_int32, length_int64, length_real32, length_real64, length_logical
+    end interface number_length
+
+    interface fixed_length
+        module procedure length_fixed32, length_fixed64
+    end interface fixed_length
+
     interface str
         !! As text: an integer, a real with the fewest digits that give it back or with
         !! `decimals` of them, `true` or `false`, a string.
@@ -131,91 +141,91 @@ contains
 
     pure function string_string(a, b) result(s)
         type(string_t), intent(in) :: a, b
-        character(len=:), allocatable :: s
+        character(len=len(a) + len(b)) :: s
         s = str(a)//str(b)
     end function string_string
 
     pure function string_text(a, b) result(s)
         type(string_t), intent(in) :: a
         character(*), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=len(a) + len(b)) :: s
         s = str(a)//b
     end function string_text
 
     pure function text_string(a, b) result(s)
         character(*), intent(in) :: a
         type(string_t), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=len(a) + len(b)) :: s
         s = a//str(b)
     end function text_string
 
     pure function text_int32(a, b) result(s)
         character(*), intent(in) :: a
         integer(int32), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=len(a) + number_length(b)) :: s
         s = a//str(b)
     end function text_int32
 
     pure function text_int64(a, b) result(s)
         character(*), intent(in) :: a
         integer(int64), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=len(a) + number_length(b)) :: s
         s = a//str(b)
     end function text_int64
 
     pure function text_real32(a, b) result(s)
         character(*), intent(in) :: a
         real(real32), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=len(a) + number_length(b)) :: s
         s = a//str(b)
     end function text_real32
 
     pure function text_real64(a, b) result(s)
         character(*), intent(in) :: a
         real(real64), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=len(a) + number_length(b)) :: s
         s = a//str(b)
     end function text_real64
 
     pure function text_logical(a, b) result(s)
         character(*), intent(in) :: a
         logical, intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=len(a) + number_length(b)) :: s
         s = a//str(b)
     end function text_logical
 
     pure function int32_text(a, b) result(s)
         integer(int32), intent(in) :: a
         character(*), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=number_length(a) + len(b)) :: s
         s = str(a)//b
     end function int32_text
 
     pure function int64_text(a, b) result(s)
         integer(int64), intent(in) :: a
         character(*), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=number_length(a) + len(b)) :: s
         s = str(a)//b
     end function int64_text
 
     pure function real32_text(a, b) result(s)
         real(real32), intent(in) :: a
         character(*), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=number_length(a) + len(b)) :: s
         s = str(a)//b
     end function real32_text
 
     pure function real64_text(a, b) result(s)
         real(real64), intent(in) :: a
         character(*), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=number_length(a) + len(b)) :: s
         s = str(a)//b
     end function real64_text
 
     pure function logical_text(a, b) result(s)
         logical, intent(in) :: a
         character(*), intent(in) :: b
-        character(len=:), allocatable :: s
+        character(len=number_length(a) + len(b)) :: s
         s = str(a)//b
     end function logical_text
     pure logical function equal_strings(a, b) result(r)
@@ -281,17 +291,28 @@ contains
 
     ! ------ Lists
 
+    pure integer function joined_length(list, separator) result(n)
+        class(string_list_t), intent(in) :: list
+        character(*), intent(in) :: separator
+        integer :: k
+        n = max(0, list%n - 1)*len(separator)
+        do k = 1, list%n
+            n = n + len(list%items(k))
+        end do
+    end function joined_length
+
     function list_join(self, separator) result(s)
         class(string_list_t), intent(in) :: self
         character(*), intent(in) :: separator
-        character(len=:), allocatable :: s
-        type(builder_t) :: b
-        integer :: k
+        character(len=joined_length(self, separator)) :: s
+        integer :: k, n
+        n = 0
         do k = 1, self%n
-            if (k > 1) call b%add(separator)
-            call b%add(str(self%items(k)))
+            if (k > 1) s(n + 1:n + len(separator)) = separator
+            if (k > 1) n = n + len(separator)
+            s(n + 1:n + len(self%items(k))) = str(self%items(k))
+            n = n + len(self%items(k))
         end do
-        s = b%str()
     end function list_join
 
     pure logical function list_has(self, s) result(has)
@@ -390,11 +411,11 @@ contains
     function list_get(self, k) result(s)
         class(string_list_t), intent(in) :: self
         integer, intent(in) :: k
-        character(len=:), allocatable :: s
+        character(len=len(self%items(k))) :: s
         s = self%items(k)%s
     end function list_get
 
-    subroutine builder_add(self, s)
+    pure subroutine builder_add(self, s)
         class(builder_t), intent(inout) :: self
         character(*), intent(in) :: s
         character(len=:), allocatable :: grown
@@ -436,9 +457,9 @@ contains
         call self%add(buf(1:k))
     end subroutine builder_add_real
 
-    function builder_str(self) result(s)
+    pure function builder_str(self) result(s)
         class(builder_t), intent(in) :: self
-        character(len=:), allocatable :: s
+        character(len=self%n) :: s
         if (allocated(self%buf)) then
             s = self%buf(1:self%n)
         else
@@ -451,9 +472,52 @@ contains
         self%n = 0
     end subroutine builder_clear
 
+    pure integer function length_int32(x) result(n)
+        integer(int32), intent(in) :: x
+        character(len=24) :: buf
+        call write_number(x, buf, n)
+    end function length_int32
+
+    pure integer function length_int64(x) result(n)
+        integer(int64), intent(in) :: x
+        character(len=24) :: buf
+        call write_number(x, buf, n)
+    end function length_int64
+
+    pure integer function length_real32(x) result(n)
+        real(real32), intent(in) :: x
+        character(len=24) :: buf
+        call write_number(x, buf, n)
+    end function length_real32
+
+    pure integer function length_real64(x) result(n)
+        real(real64), intent(in) :: x
+        character(len=24) :: buf
+        call write_number(x, buf, n)
+    end function length_real64
+
+    pure integer function length_logical(x) result(n)
+        logical, intent(in) :: x
+        n = merge(4, 5, x)
+    end function length_logical
+
+    pure integer function length_fixed32(x, decimals) result(n)
+        real(real32), intent(in) :: x
+        integer, intent(in) :: decimals
+        character(len=decimals + 50) :: buf
+        call write_fixed(x, decimals, buf, n)
+    end function length_fixed32
+
+    pure integer function length_fixed64(x, decimals) result(n)
+        real(real64), intent(in) :: x
+        integer, intent(in) :: decimals
+        character(len=decimals + 320) :: buf
+        call write_fixed(x, decimals, buf, n)
+    end function length_fixed64
+
     pure function str_int32(x) result(s)
         integer(int32), intent(in) :: x
-        character(len=:), allocatable :: s
+        character(len=number_length(x)) :: s
         character(len=24) :: buf
         integer :: n
         call write_number(x, buf, n)
@@ -462,7 +526,7 @@ contains
 
     pure function str_int64(x) result(s)
         integer(int64), intent(in) :: x
-        character(len=:), allocatable :: s
+        character(len=number_length(x)) :: s
         character(len=24) :: buf
         integer :: n
         call write_number(x, buf, n)
@@ -471,7 +535,7 @@ contains
 
     pure function str_real32(x) result(s)
         real(real32), intent(in) :: x
-        character(len=:), allocatable :: s
+        character(len=number_length(x)) :: s
         character(len=24) :: buf
         integer :: n
         call write_number(x, buf, n)
@@ -480,7 +544,7 @@ contains
 
     pure function str_real64(x) result(s)
         real(real64), intent(in) :: x
-        character(len=:), allocatable :: s
+        character(len=number_length(x)) :: s
         character(len=24) :: buf
         integer :: n
         call write_number(x, buf, n)
@@ -490,7 +554,7 @@ contains
     pure function str_decimals32(x, decimals) result(s)
         real(real32), intent(in) :: x
         integer, intent(in) :: decimals
-        character(len=:), allocatable :: s
+        character(len=fixed_length(x, max(decimals, 0))) :: s
         character(len=max(decimals, 0) + 50) :: buf
         integer :: n
         call write_fixed(x, max(decimals, 0), buf, n)
@@ -500,7 +564,7 @@ contains
     pure function str_decimals64(x, decimals) result(s)
         real(real64), intent(in) :: x
         integer, intent(in) :: decimals
-        character(len=:), allocatable :: s
+        character(len=fixed_length(x, max(decimals, 0))) :: s
         character(len=max(decimals, 0) + 320) :: buf
         integer :: n
         call write_fixed(x, max(decimals, 0), buf, n)
@@ -509,7 +573,7 @@ contains
 
     pure function str_logical(x) result(s)
         logical, intent(in) :: x
-        character(len=:), allocatable :: s
+        character(len=number_length(x)) :: s
         s = trim(merge('true ', 'false', x))
     end function str_logical
 
@@ -539,26 +603,38 @@ contains
         ends_with = s(len(s) - len(suffix) + 1:) == suffix
     end function ends_with
 
-    function replace_all(s, what, with) result(t)
+    pure integer function replaced_length(s, what, with) result(n)
         character(*), intent(in) :: s, what, with
-        character(len=:), allocatable :: t
-        type(builder_t) :: b
         integer :: k, j
+        n = len(s)
         k = 1
         do
             j = index(s(k:), what)
-            if (j == 0 .or. len(what) == 0) exit
-            call b%add(s(k:k + j - 2))
-            call b%add(with)
+            if (j == 0 .or. len(what) == 0) return
+            n = n + len(with) - len(what)
             k = k + j - 1 + len(what)
         end do
-        call b%add(s(k:))
-        t = b%str()
+    end function replaced_length
+
+    function replace_all(s, what, with) result(t)
+        character(*), intent(in) :: s, what, with
+        character(len=replaced_length(s, what, with)) :: t
+        integer :: k, j, n
+        k = 1
+        n = 0
+        do
+            j = index(s(k:), what)
+            if (j == 0 .or. len(what) == 0) exit
+            t(n + 1:n + j - 1 + len(with)) = s(k:k + j - 2)//with
+            n = n + j - 1 + len(with)
+            k = k + j - 1 + len(what)
+        end do
+        t(n + 1:) = s(k:)
     end function replace_all
 
     function to_upper(s) result(res)
         character(len=*), intent(in) :: s
-        character(len=:), allocatable :: res
+        character(len=len(s)) :: res
         integer :: i, c
         res = s
         do i = 1, len(s)
@@ -590,10 +666,25 @@ contains
         end if
     end function find_str
 
+    pure integer function stripped_length(s) result(n)
+        character(len=*), intent(in) :: s
+        integer :: i, j
+        call find_ends(s, i, j)
+        n = j - i + 1
+    end function stripped_length
+
     function strip(s) result(res)
         character(len=*), intent(in) :: s
-        character(len=:), allocatable :: res
+        character(len=stripped_length(s)) :: res
         integer :: i, j
+        call find_ends(s, i, j)
+        res = s(i:j)
+    end function strip
+
+    pure subroutine find_ends(s, i, j)
+        !! The first and the last sign that is not blank. j = i - 1 if there is none.
+        character(len=*), intent(in) :: s
+        integer, intent(out) :: i, j
         i = 1
         j = len(s)
         do while (i <= j)
@@ -612,17 +703,12 @@ contains
                 exit
             end if
         end do
-        if (i > j) then
-            res = ''
-        else
-            res = s(i:j)
-        end if
-    end function strip
+    end subroutine find_ends
 
     function repeat_str(s, n) result(res)
         character(len=*), intent(in) :: s
         integer, intent(in) :: n
-        character(len=:), allocatable :: res
+        character(len=len(s)*max(n, 0)) :: res
         res = repeat(s, max(n, 0))
     end function repeat_str
 

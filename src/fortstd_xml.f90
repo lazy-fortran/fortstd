@@ -60,6 +60,18 @@ module fortstd_xml
     public :: xml_write_declaration, xml_write_start, xml_write_attr, xml_write_text, xml_write_raw, &
         xml_write_end, xml_write_element, xml_written
 
+    interface xml_attr
+        module procedure plain_attr, xml_attr_with
+    end interface xml_attr
+
+    interface xml_escape
+        module procedure plain_escape, xml_escape_with
+    end interface xml_escape
+
+    interface xml_serialize
+        module procedure plain_serialize, xml_serialize_with
+    end interface xml_serialize
+
 contains
 
     subroutine xml_parse(text, doc, st)
@@ -354,14 +366,14 @@ contains
     function xml_name(doc, node) result(s)
         type(xml_doc_t), intent(in) :: doc
         integer, intent(in) :: node
-        character(len=:), allocatable :: s
+        character(len=doc%nodes(node)%name_hi - doc%nodes(node)%name_lo + 1) :: s
         s = doc%text(doc%nodes(node)%name_lo:doc%nodes(node)%name_hi)
     end function xml_name
 
     function xml_local(doc, node) result(s)
         type(xml_doc_t), intent(in) :: doc
         integer, intent(in) :: node
-        character(len=:), allocatable :: s
+        character(len=doc%nodes(node)%name_hi - doc%nodes(node)%local_lo + 1) :: s
         s = doc%text(doc%nodes(node)%local_lo:doc%nodes(node)%name_hi)
     end function xml_local
 
@@ -379,7 +391,7 @@ contains
         end associate
     end function xml_is
 
-    integer function attr_index(doc, node, qname) result(a)
+    pure integer function attr_index(doc, node, qname) result(a)
         !! The attribute of `node` named `qname` (or with that local name
         !! after any prefix when `qname` has none), 0 if absent.
         type(xml_doc_t), intent(in) :: doc
@@ -405,53 +417,117 @@ contains
         xml_has_attr = attr_index(doc, node, qname) > 0
     end function xml_has_attr
 
-    function xml_attr(doc, node, qname, default) result(v)
+    pure integer function attr_length(doc, node, qname) result(n)
+        type(xml_doc_t), intent(in) :: doc
+        integer, intent(in) :: node
+        character(*), intent(in) :: qname
+        character(len=:), allocatable :: whole
+        call xml_attr_into(doc, node, qname, v=whole)
+        n = len(whole)
+    end function attr_length
+
+    pure integer function attr_length_with(doc, node, qname, default) result(n)
+        type(xml_doc_t), intent(in) :: doc
+        integer, intent(in) :: node
+        character(*), intent(in) :: qname
+        character(*), intent(in) :: default
+        character(len=:), allocatable :: whole
+        call xml_attr_into(doc, node, qname, default, whole)
+        n = len(whole)
+    end function attr_length_with
+
+    function plain_attr(doc, node, qname) result(v)
+        !! Decoded value of an attribute; `default` (or "") when absent.
+        type(xml_doc_t), intent(in) :: doc
+        integer, intent(in) :: node
+        character(*), intent(in) :: qname
+        character(len=attr_length(doc, node, qname)) :: v
+        character(len=:), allocatable :: whole
+        call xml_attr_into(doc, node, qname, v=whole)
+        v = whole
+    end function plain_attr
+
+    function xml_attr_with(doc, node, qname, default) result(v)
+        !! Decoded value of an attribute; `default` (or "") when absent.
+        type(xml_doc_t), intent(in) :: doc
+        integer, intent(in) :: node
+        character(*), intent(in) :: qname
+        character(*), intent(in) :: default
+        character(len=attr_length_with(doc, node, qname, default)) :: v
+        character(len=:), allocatable :: whole
+        call xml_attr_into(doc, node, qname, default, whole)
+        v = whole
+    end function xml_attr_with
+
+    pure subroutine xml_attr_into(doc, node, qname, default, v)
         !! Decoded value of an attribute; `default` (or "") when absent.
         type(xml_doc_t), intent(in) :: doc
         integer, intent(in) :: node
         character(*), intent(in) :: qname
         character(*), intent(in), optional :: default
-        character(len=:), allocatable :: v
+        character(len=:), allocatable, intent(out) :: v
         integer :: a
         a = attr_index(doc, node, qname)
         if (a > 0) then
-            v = xml_decode(doc%text(doc%attrs(a)%value_lo:doc%attrs(a)%value_hi))
+            call xml_decode_into(doc%text(doc%attrs(a)%value_lo:doc%attrs(a)%value_hi), v)
         else if (present(default)) then
             v = default
         else
             v = ""
         end if
-    end function xml_attr
+    end subroutine xml_attr_into
+
+    pure integer function content_length(doc, node) result(n)
+        type(xml_doc_t), intent(in) :: doc
+        integer, intent(in) :: node
+        character(len=:), allocatable :: whole
+        call xml_content_into(doc, node, whole)
+        n = len(whole)
+    end function content_length
 
     function xml_content(doc, node) result(s)
         !! Decoded character data of a node and its descendants; "" for no
         !! node (0, as xml_child gives for a missing element).
         type(xml_doc_t), intent(in) :: doc
         integer, intent(in) :: node
-        character(len=:), allocatable :: s
+        character(len=content_length(doc, node)) :: s
+        character(len=:), allocatable :: whole
+        call xml_content_into(doc, node, whole)
+        s = whole
+    end function xml_content
+
+    pure subroutine xml_content_into(doc, node, s)
+        !! Decoded character data of a node and its descendants; "" for no
+        !! node (0, as xml_child gives for a missing element).
+        type(xml_doc_t), intent(in) :: doc
+        integer, intent(in) :: node
+        character(len=:), allocatable, intent(out) :: s
         type(builder_t) :: b
         s = ""
         if (node <= 0) return
-        call gather(node)
+        call gather(node, b)
         s = b%str()
     contains
-        recursive subroutine gather(m)
+        pure recursive subroutine gather(m, b)
             integer, intent(in) :: m
+            type(builder_t), intent(inout) :: b
+            character(len=:), allocatable :: piece
             integer :: c
             select case (doc%nodes(m)%kind)
             case (XML_TEXT)
-                call b%add(xml_decode(doc%text(doc%nodes(m)%open_lo:doc%nodes(m)%open_hi)))
+                call xml_decode_into(doc%text(doc%nodes(m)%open_lo:doc%nodes(m)%open_hi), piece)
+                call b%add(piece)
             case (XML_CDATA)
                 call b%add(doc%text(doc%nodes(m)%open_lo:doc%nodes(m)%open_hi))
             case (XML_ELEMENT)
                 c = doc%nodes(m)%first
                 do while (c > 0)
-                    call gather(c)
+                    call gather(c, b)
                     c = doc%nodes(c)%next
                 end do
             end select
         end subroutine gather
-    end function xml_content
+    end subroutine xml_content_into
 
     integer function xml_child(doc, node, ns, local) result(c)
         !! First child element with that namespace and local name, 0 if none.
@@ -478,11 +554,29 @@ contains
         end do
     end function xml_next
 
+    pure integer function decoded_length(raw) result(n)
+        character(*), intent(in) :: raw
+        character(len=:), allocatable :: whole
+        call xml_decode_into(raw, whole)
+        n = len(whole)
+    end function decoded_length
+
     function xml_decode(raw) result(s)
         !! Character and entity references replaced (the five predefined ones
         !! and numeric references, written as UTF-8).
         character(*), intent(in) :: raw
-        character(len=:), allocatable :: s, ref
+        character(len=decoded_length(raw)) :: s
+        character(len=:), allocatable :: whole
+        call xml_decode_into(raw, whole)
+        s = whole
+    end function xml_decode
+
+    pure subroutine xml_decode_into(raw, s)
+        !! Character and entity references replaced (the five predefined ones
+        !! and numeric references, written as UTF-8).
+        character(*), intent(in) :: raw
+        character(len=:), allocatable, intent(out) :: s
+        character(len=:), allocatable :: ref
         type(builder_t) :: b
         integer :: k, e, cp, ios
         if (index(raw, '&') == 0) then
@@ -538,13 +632,47 @@ contains
             k = k + e
         end do
         s = b%str()
-    end function xml_decode
+    end subroutine xml_decode_into
 
-    function xml_escape(s, attribute) result(t)
+    pure integer function escaped_length(s) result(n)
+        character(*), intent(in) :: s
+        character(len=:), allocatable :: whole
+        call xml_escape_into(s, t=whole)
+        n = len(whole)
+    end function escaped_length
+
+    pure integer function escaped_length_with(s, attribute) result(n)
+        character(*), intent(in) :: s
+        logical, intent(in) :: attribute
+        character(len=:), allocatable :: whole
+        call xml_escape_into(s, attribute, whole)
+        n = len(whole)
+    end function escaped_length_with
+
+    function plain_escape(s) result(t)
+        !! Text for element content, or for an attribute value in double quotes.
+        character(*), intent(in) :: s
+        character(len=escaped_length(s)) :: t
+        character(len=:), allocatable :: whole
+        call xml_escape_into(s, t=whole)
+        t = whole
+    end function plain_escape
+
+    function xml_escape_with(s, attribute) result(t)
+        !! Text for element content, or for an attribute value in double quotes.
+        character(*), intent(in) :: s
+        logical, intent(in) :: attribute
+        character(len=escaped_length_with(s, attribute)) :: t
+        character(len=:), allocatable :: whole
+        call xml_escape_into(s, attribute, whole)
+        t = whole
+    end function xml_escape_with
+
+    pure subroutine xml_escape_into(s, attribute, t)
         !! Text for element content, or for an attribute value in double quotes.
         character(*), intent(in) :: s
         logical, intent(in), optional :: attribute
-        character(len=:), allocatable :: t
+        character(len=:), allocatable, intent(out) :: t
         type(builder_t) :: b
         logical :: attr
         integer :: k
@@ -585,7 +713,7 @@ contains
             end select
         end do
         t = b%str()
-    end function xml_escape
+    end subroutine xml_escape_into
 
     subroutine xml_write_declaration(w, standalone)
         !! The XML declaration, UTF-8, with `standalone="yes"` if asked, and
@@ -668,7 +796,7 @@ contains
     function xml_written(w) result(s)
         !! The XML written so far; every element must be ended.
         type(xml_writer_t), intent(in) :: w
-        character(len=:), allocatable :: s
+        character(len=w%b%n) :: s
         if (w%depth /= 0) error stop "xml_written: elements left open"
         s = w%b%str()
     end function xml_written
@@ -680,20 +808,42 @@ contains
         w%tag_open = .false.
     end subroutine close_tag
 
-    function xml_serialize(doc, patches) result(s)
-        !! The original bytes with the patches applied, which must not
-        !! overlap. Without patches the original comes back unchanged.
+    pure integer function serialized_length_with(doc, patches) result(n)
         type(xml_doc_t), intent(in) :: doc
-        type(xml_patch_t), intent(in), optional :: patches(:)
-        character(len=:), allocatable :: s
+        type(xml_patch_t), intent(in) :: patches(:)
+        character(len=:), allocatable :: whole
+        call xml_serialize_into(doc, patches, whole)
+        n = len(whole)
+    end function serialized_length_with
+
+    function plain_serialize(doc) result(s)
+        !! The original bytes.
+        type(xml_doc_t), intent(in) :: doc
+        character(len=len(doc%text)) :: s
+        s = doc%text
+    end function plain_serialize
+
+    function xml_serialize_with(doc, patches) result(s)
+        !! The original bytes with the patches applied, which must not
+        !! overlap.
+        type(xml_doc_t), intent(in) :: doc
+        type(xml_patch_t), intent(in) :: patches(:)
+        character(len=serialized_length_with(doc, patches)) :: s
+        character(len=:), allocatable :: whole
+        call xml_serialize_into(doc, patches, whole)
+        s = whole
+    end function xml_serialize_with
+
+    pure subroutine xml_serialize_into(doc, patches, s)
+        !! The original bytes with the patches applied, which must not
+        !! overlap.
+        type(xml_doc_t), intent(in) :: doc
+        type(xml_patch_t), intent(in) :: patches(:)
+        character(len=:), allocatable, intent(out) :: s
         type(builder_t) :: b
         integer, allocatable :: order(:)
         integer :: k, j, pos, best
         logical, allocatable :: used(:)
-        if (.not. present(patches)) then
-            s = doc%text
-            return
-        end if
         allocate (order(size(patches)), used(size(patches)))
         used = .false.
         do k = 1, size(patches)
@@ -719,7 +869,7 @@ contains
         end do
         if (pos <= len(doc%text)) call b%add(doc%text(pos:))
         s = b%str()
-    end function xml_serialize
+    end subroutine xml_serialize_into
 
     pure logical function starts(s, k, prefix)
         character(*), intent(in) :: s, prefix

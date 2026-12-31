@@ -132,12 +132,11 @@ contains
     pure function base64_encode(bytes) result(text)
         !! Bytes in base64 (RFC 4648) with padding, without line breaks.
         integer(int8), intent(in) :: bytes(:)
-        character(len=:), allocatable :: text
+        character(len=4 * ((size(bytes) + 2) / 3)) :: text
         character(len=64), parameter :: ALPHABET = &
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
         integer :: n, k, j, w, left
         n = size(bytes)
-        allocate (character(len=4 * ((n + 2) / 3)) :: text)
         j = 1
         do k = 1, n, 3
             left = min(3, n - k + 1)
