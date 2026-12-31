@@ -191,7 +191,7 @@ contains
 
     function json_to_string(jb) result(res)
         type(json_builder_t), intent(in) :: jb
-        character(len=:), allocatable :: res
+        character(len=jb%buf%n) :: res
         res = jb%buf%str()
     end function json_to_string
 
@@ -204,17 +204,23 @@ contains
         jb%in_object_stack = .false.
     end subroutine json_reset
 
+    pure integer function escaped_length(s) result(n)
+        character(len=*), intent(in) :: s
+        character(len=:), allocatable :: escaped
+        call json_escape_into(s, escaped)
+        n = len(escaped)
+    end function escaped_length
+
     pure recursive function json_escape_string(s) result(res)
         character(len=*), intent(in) :: s
-        character(len=:), allocatable :: res
-
-        call json_escape_into(s, res)
+        character(len=escaped_length(s)) :: res
+        character(len=:), allocatable :: escaped
+        call json_escape_into(s, escaped)
+        res = escaped
     end function json_escape_string
 
     pure recursive subroutine json_escape_into(s, res)
-        !! json_escape_string for code that runs in several threads at once:
-        !! gfortran keeps the length of a deferred-length function result in a
-        !! static of the caller, which concurrent calls share.
+        !! json_escape_string in one step.
         character(len=*), intent(in) :: s
         character(len=:), allocatable, intent(out) :: res
         integer(int64) :: i, n, pos

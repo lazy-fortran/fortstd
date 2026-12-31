@@ -66,10 +66,18 @@ contains
         k = k + n + 1
     end subroutine utf8_next
 
+    pure integer function encoded_length(cp) result(n)
+        integer, intent(in) :: cp
+        n = 3
+        if (cp >= 0 .and. cp < 2048) n = 2
+        if (cp >= 0 .and. cp < 128) n = 1
+        if (cp >= 65536 .and. cp <= 1114111) n = 4
+    end function encoded_length
+
     pure function utf8_encode(cp) result(s)
         !! UTF-8 bytes of a code point (U+FFFD for surrogates and values out of range).
         integer, intent(in) :: cp
-        character(len=:), allocatable :: s
+        character(len=encoded_length(cp)) :: s
         integer :: c
         c = cp
         if (c < 0 .or. c > 1114111 .or. (c >= 55296 .and. c <= 57343)) c = REPLACEMENT
@@ -171,21 +179,21 @@ contains
     function utf8_lower(s) result(t)
         !! Latin, Greek and Cyrillic letters in lower case, byte for byte the same length.
         character(*), intent(in) :: s
-        character(len=:), allocatable :: t
+        character(len=len(s)) :: t
         t = mapped(s, fold_cp)
     end function utf8_lower
 
     function utf8_upper(s) result(t)
         !! Latin, Greek and Cyrillic letters as capitals, byte for byte the same length.
         character(*), intent(in) :: s
-        character(len=:), allocatable :: t
+        character(len=len(s)) :: t
         t = mapped(s, upper_cp)
     end function utf8_upper
 
     function utf8_fold(s) result(t)
         !! For comparison without regard to case.
         character(*), intent(in) :: s
-        character(len=:), allocatable :: t
+        character(len=len(s)) :: t
         t = mapped(s, fold_cp)
     end function utf8_fold
 
@@ -196,7 +204,7 @@ contains
                 integer, intent(in) :: cp
             end function letter
         end interface
-        character(len=:), allocatable :: t
+        character(len=len(s)) :: t
         integer :: k, before, cp, other
         t = s
         k = 1

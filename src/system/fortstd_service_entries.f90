@@ -18,7 +18,7 @@ contains
         call read_line('ExecStart=', line)
         call read_command_line(line, .false., service)
         call read_line('WorkingDirectory=', line)
-        if (line /= '') service%folder = single(line, '%')
+        if (line /= '') call single(line, '%', service%folder)
 
     contains
 
@@ -55,6 +55,7 @@ contains
         character(*), intent(in) :: text
         type(string_list_t), intent(inout) :: words
         character(*), parameter :: BEGIN = '<string>', END = '</string>'
+        character(len=:), allocatable :: word
         integer :: at, first, length
         at = 1
         do
@@ -63,15 +64,16 @@ contains
             first = at + first - 1 + len(BEGIN)
             length = index(text(first:), END) - 1
             if (length < 0) return
-            call words%push(without_names(text(first:first + length - 1)))
+            call without_names(text(first:first + length - 1), word)
+            call words%push(word)
             at = first + length
         end do
     end subroutine read_strings
 
-    pure function without_names(text) result(plain)
+    pure subroutine without_names(text, plain)
         !! &lt; &gt; and &amp; become signs again.
         character(*), intent(in) :: text
-        character(len=:), allocatable :: plain
+        character(len=:), allocatable, intent(out) :: plain
         integer :: i
         plain = ''
         i = 1
@@ -90,7 +92,7 @@ contains
                 i = i + 1
             end if
         end do
-    end function without_names
+    end subroutine without_names
 
     subroutine read_command_line(line, for_windows, service)
         !! Program and arguments. On Windows a backslash counts only before a
@@ -138,16 +140,17 @@ contains
         if (in_word) call words%push(word)
         if (.not. for_windows) then
             do i = 1, words%n
-                words%items(i)%s = single(words%items(i)%s, '%$')
+                call single(words%items(i)%s, '%$', word)
+                words%items(i)%s = word
             end do
         end if
         call share(words, service)
     end subroutine read_command_line
 
-    pure function single(text, signs) result(plain)
+    pure subroutine single(text, signs, plain)
         !! Each of the signs was written twice.
         character(*), intent(in) :: text, signs
-        character(len=:), allocatable :: plain
+        character(len=:), allocatable, intent(out) :: plain
         integer :: i
         plain = ''
         i = 1
@@ -155,7 +158,7 @@ contains
             plain = plain // text(i:i)
             i = i + merge(2, 1, scan(text(i:i), signs) > 0)
         end do
-    end function single
+    end subroutine single
 
     subroutine share(words, service)
         type(string_list_t), intent(in) :: words
