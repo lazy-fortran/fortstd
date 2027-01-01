@@ -4,16 +4,16 @@ module fortstd_files_fortos
     !! (store/requests.f90 there). What was read under a hash never changes, so
     !! an open file is the content that it had when it was opened. A changed
     !! file is written whole when it is closed or made permanent, in one step.
-    use iso_c_binding, only: c_int, c_char, c_loc, c_ptr, c_null_ptr
+    use iso_c_binding, only: c_int, c_char, c_loc, c_ptr, c_null_ptr, c_associated
     use iso_fortran_env, only: int64
     use fortstd_string, only: string_list_t
     use fortstd_system_types
-    use fortstd_store_fortos, only: store_ask, HEAD_LENGTH
+    use fortstd_store_fortos, only: store_ask, store_memory, view_memory, forget_view, HEAD_LENGTH
     use fortstd_wait_fortos, only: sleep_fortos
     implicit none
     private
 
-    public :: is_stored
+    public :: is_stored, memory_of_stored
     public :: host_open, host_read, host_read_at_hand, host_write, host_map, host_unmap, host_sync, host_resize, host_free_part, host_lock, &
         host_unlock, host_info, host_handle_info, host_set_permissions, host_set_modified, &
         host_open_folder, host_create_folder, host_list, host_remove, host_rename, host_link, &
@@ -26,10 +26,11 @@ module fortstd_files_fortos
 
     ! Requests, and where their numbers stand in the head
     integer, parameter :: HASH_OF_VALUE = 3, CLAIM = 8, RELEASE = 9, FIND_PATH = 12, READ_CONTENT = 13, &
-        LIST_PATH = 14, PUT_WHOLE = 21, BEGIN_VALUE = 22, ADD_PART = 23, FINISH_VALUE = 24, CHANGE_PATH = 32
+        LIST_PATH = 14, SHARE_CONTENT = 16, PUT_WHOLE = 21, BEGIN_VALUE = 22, ADD_PART = 23, FINISH_VALUE = 24, CHANGE_PATH = 32
     integer, parameter :: AT_OPERATION = 2, AT_ROOM = 6, AT_EPOCH = 9, AT_FIRST = 10
     integer(int64), parameter :: IS_DONE = 1, WAS_IN_USE = 2
     integer(int64), parameter :: PART = 1048576, SMALL = 72         ! bytes in one message and in an entry itself
+    integer(int64), parameter :: LEAST_SHARED = 65536               ! a smaller content is read sooner than shared
     integer, parameter :: USUAL_LIST = 1048576, LARGEST_LIST = 16777216
     integer, parameter :: FORMAT_BITS = 61440, FOLDER_MODE = 16384, FILE_MODE = 32768, LINK_MODE = 40960
     integer(int64), parameter :: TICK = 10000000_int64
@@ -317,6 +318,46 @@ contains
         is_at_hand = .true.
         e = host_read(handle, offset, buffer, n, got)
     end function host_read_at_hand
+
+    integer(c_int) function host_map(handle, n, address) result(e)
+        !! The store brings each page when somebody reads it first, and all
+        !! programs with this content have the same pages.
+        integer(int64), intent(in) :: handle, n
+        type(c_ptr), intent(out) :: address
+        integer(int64) :: memory
+        address = c_null_ptr
+        e = NO_SUCH_HANDLE
+        if (.not. is_stored(handle)) return
+        e = MISSING
+        memory = memory_of_stored(handle, n)
+        if (memory == 0) return
+        address = view_memory(memory, n)
+        if (c_associated(address)) e = 0
+    end function host_map
+
+    integer(int64) function memory_of_stored(handle, n) result(memory)
+        !! A handle of the common memory with the content of the file, which has
+        !! at least `n` bytes. 0: it has to be read.
+        integer(int64), intent(in) :: handle, n
+        character(len=1) :: nothing
+        integer(int64) :: got
+        memory = 0
+        if (.not. is_stored(handle)) return
+        associate (file => files(handle - FIRST_HANDLE))
+            if (allocated(file%bytes) .or. n < LEAST_SHARED .or. n > file%entry%length) return
+            head(AT_FIRST:AT_FIRST + 3) = file%entry%hash
+            if (request(SHARE_CONTENT, '', nothing, got) /= 0) return
+        end associate
+        memory = store_memory()
+    end function memory_of_stored
+
+    integer(c_int) function host_unmap(address, n) result(e)
+        type(c_ptr), intent(in) :: address
+        integer(int64), intent(in) :: n
+        associate (unused => n); end associate
+        e = INVALID
+        if (forget_view(address)) e = 0
+    end function host_unmap
 
     integer(c_int) function read_there(buffer, n) result(e)
         integer(int64), intent(inout) :: n
@@ -661,21 +702,6 @@ contains
         associate (unused => name, unused_too => time, unused_at => present(at)); end associate
         e = MISSING
     end function host_set_modified
-
-    integer(c_int) function host_map(handle, n, address) result(e)
-        integer(int64), intent(in) :: handle, n
-        type(c_ptr), intent(out) :: address
-        associate (unused => handle, unused_too => n); end associate
-        address = c_null_ptr
-        e = MISSING
-    end function host_map
-
-    integer(c_int) function host_unmap(address, n) result(e)
-        type(c_ptr), intent(in) :: address
-        integer(int64), intent(in) :: n
-        associate (unused => address, unused_too => n); end associate
-        e = MISSING
-    end function host_unmap
 
     integer(c_int) function host_free_part(handle, offset, length) result(e)
         integer(int64), intent(in) :: handle, offset, length

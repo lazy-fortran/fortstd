@@ -3,12 +3,12 @@ module fortstd_store_fortos
     !! Questions to the program store of FortOS through a common memory. The
     !! places in it and the order of the steps stand in store/requests.f90
     !! there. One question is open at a time, as a program has no threads.
-    use iso_c_binding, only: c_f_pointer, c_int8_t, c_loc, c_ptr
+    use iso_c_binding, only: c_f_pointer, c_int8_t, c_loc, c_null_ptr, c_ptr
     use iso_fortran_env, only: int64
     use fortstd_wait_fortos, only: system_call, wait_among, ITEM_READ
     implicit none
     private
-    public :: store_ask, HEAD_LENGTH
+    public :: store_ask, store_memory, view_memory, forget_view, HEAD_LENGTH
 
     integer, parameter :: HEAD_LENGTH = 16
     ! Places as numbers of 8 bytes from 1 on, and the bytes in front of what goes along
@@ -58,6 +58,30 @@ contains
         question = numbers(HEAD:HEAD + HEAD_LENGTH - 1)
         incoming = content(FRONT + 1:FRONT + got)
     end function store_ask
+
+    integer(int64) function store_memory() result(handle)
+        !! Of the memory that the store sends behind its answer, 0: there is none.
+        integer(int64), target :: said, memory
+        memory = 0
+        handle = 0
+        if (system_call(52, connection, transfer(c_loc(said), 0_int64), 8_int64, transfer(c_loc(memory), 0_int64)) < 0) return
+        handle = max(memory, 0_int64)
+    end function store_memory
+
+    type(c_ptr) function view_memory(memory, n) result(view)
+        !! The first `n` bytes, to be read only, in place of the handle. Null: no room.
+        integer(int64), intent(in) :: memory, n
+        integer(int64) :: ignored, at
+        view = c_null_ptr
+        at = system_call(55, memory, 1_int64, n)
+        ignored = system_call(53, memory)
+        if (at > 0) view = transfer(at, view)
+    end function view_memory
+
+    logical function forget_view(view)
+        type(c_ptr), intent(in) :: view
+        forget_view = system_call(56, OWN_MEMORY, transfer(view, 0_int64)) == 0
+    end function forget_view
 
     subroutine connect()
         character(len=5), target :: name

@@ -7,7 +7,7 @@ module fortstd_program_fortos
     use iso_fortran_env, only: int64
     use fortstd_program_types
     use fortstd_string, only: string_list_t
-    use fortstd_files_fortos, only: host_open, host_handle_info, host_read, close_stored
+    use fortstd_files_fortos, only: host_open, host_handle_info, host_read, memory_of_stored, close_stored
     use fortstd_system_types, only: NO_HANDLE, OPEN_READ, MUST_EXIST, file_info_t
     use fortstd_terminal_types, only: terminal_size_t
     use fortstd_wait_fortos, only: system_call, wait_add, wait_drop, wait_drop_all, wait_among, sleep_fortos, &
@@ -57,7 +57,7 @@ contains
         type(request_t), target :: request
         integer(int64), target :: written
         character(kind=c_char), allocatable, target :: code(:)
-        integer(int64) :: theirs(3), process
+        integer(int64) :: theirs(3), process, length, memory
         integer :: k, first
         first = index(job%program, '/', back=.true.) + 1
         e = INVALID
@@ -67,15 +67,16 @@ contains
         do k = first, len(job%program)
             request%name(k - first + 1) = job%program(k:k)
         end do
-        call read_code(job%program, code, e)
-        if (e /= 0) return
         call put_words(job%arguments, request%words, e)
+        if (e /= 0) return
+        call find_code(job%program, code, length, memory, e)
         if (e /= 0) return
         call open_streams(job, run, theirs, e)
         if (e == 0) then
             request%number = 0
             if (allocated(code)) request%number(1) = transfer(c_loc(code), 0_int64)
-            if (allocated(code)) request%number(2) = size(code)
+            if (memory > 0) request%number(1) = memory
+            request%number(2) = length
             request%number(3) = transfer(c_loc(request), 0_int64)       ! nothing, but at an address
             if (job%input%kind == STREAM_SAME) request%number(4) = OWN_STREAM
             request%number(5) = request%number(3)
@@ -89,7 +90,7 @@ contains
             process = system_call(42, PROCESSES, request%number(3))
             if (process <= 0) e = NOT_FOUND
         end if
-        call close_all(theirs)
+        call close_all([theirs, memory])
         if (e /= 0) then
             call close_all([run%input%handle, run%output%handle, run%error%handle])
             run%input = pipe_t()
@@ -101,16 +102,20 @@ contains
         run%alert = process
     end function jobs_start
 
-    subroutine read_code(name, code, e)
+    subroutine find_code(name, code, length, memory, e)
         !! A name without a folder is a program of `PROGRAMS`, else one of the
-        !! kernel, whose bytes are there already.
+        !! kernel, whose bytes are there already. The kernel takes the program
+        !! from the memory that the store shares, or from our own.
         character(*), intent(in) :: name
         character(kind=c_char), allocatable, intent(out) :: code(:)
+        integer(int64), intent(out) :: length, memory
         integer(c_int), intent(out) :: e
         type(file_info_t) :: info
         integer(int64) :: handle, done, got
         integer(c_int) :: ignored
         logical :: is_name
+        length = 0
+        memory = 0
         is_name = index(name, '/') == 0
         if (is_name) e = host_open(PROGRAMS // name, OPEN_READ, MUST_EXIST, 0, handle)
         if (is_name .and. e /= 0) e = 0
@@ -118,15 +123,17 @@ contains
         if (.not. is_name) e = host_open(name, OPEN_READ, MUST_EXIST, 0, handle)
         if (e /= 0) return
         e = host_handle_info(handle, info)
-        if (e == 0) allocate (code(info%size))
+        if (e == 0) length = info%size
+        if (e == 0) memory = memory_of_stored(handle, length)
+        if (memory == 0) allocate (code(length))
         done = 0
-        do while (e == 0 .and. done < info%size)
-            e = host_read(handle, done, code(done + 1:), info%size - done, got)
+        do while (e == 0 .and. memory == 0 .and. done < length)
+            e = host_read(handle, done, code(done + 1:), length - done, got)
             if (e == 0 .and. got == 0) e = INVALID
             done = done + got
         end do
         ignored = close_stored(handle)
-    end subroutine read_code
+    end subroutine find_code
 
     subroutine put_words(arguments, words, e)
         !! The kernel passes one text on, which the program splits at its blanks.
