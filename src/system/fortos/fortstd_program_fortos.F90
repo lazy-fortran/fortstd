@@ -218,7 +218,7 @@ contains
         logical, intent(out) :: ended
         integer(int64) :: status
         e = 0
-        status = system_call(43, PROCESSES, run%handle, 1_int64)
+        status = system_call(43, PROCESSES, run%handle)
         ended = status /= STILL_RUNS
         if (.not. ended) return
         run%result%exit_code = int(max(status, 0_int64))
@@ -231,7 +231,7 @@ contains
         logical, intent(in) :: politely
         associate (unused => politely); end associate
         e = 0
-        if (system_call(43, PROCESSES, run%handle, 1_int64) /= STILL_RUNS) return
+        if (system_call(43, PROCESSES, run%handle) /= STILL_RUNS) return
         if (system_call(44, PROCESSES, run%handle) /= 0) e = NOT_FOUND
     end function jobs_stop
 
